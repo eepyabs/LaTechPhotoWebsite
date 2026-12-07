@@ -32,29 +32,11 @@
         </nav>
     </header>
 
-    <main>
-        <section class="page-hero">
-            <h1>Club events</h1>
-            <p class="lead">Come try something new with us. Bring a phone, a camera, or just your curiosity.</p>
-        </section>
-
-        <aside class="section" aria-labelledby="weekly-meeting-heading">
-            <h2 id="weekly-meeting-heading">Weekly meeting</h2>
-            <p>Mondays at 6:30 p.m. Central Time · TVAC #111</p>
-            <p>We talk about upcoming events and cameras, and sometimes do a shoot in the photo lab.</p>
-        </aside>
-
-        <section class="section" aria-labelledby="events-heading">
-            <div class="section-header">
-                <div>
-                    <h2 id="events-heading">Upcoming events</h2>
-                    <p>Find out when and where to meet the club.</p>
-                </div>
-            </div>
-            <div class="events-list" data-events-list>
-                <p class="empty-state">Loading events...</p>
-            </div>
-        </section>
+    <main aria-labelledby="events-heading">
+        <h1 class="visually-hidden" id="events-heading">Club events</h1>
+        <div data-events-list>
+            <p class="event-list-status" role="status">Loading events…</p>
+        </div>
     </main>
 
     <footer class="site-footer">

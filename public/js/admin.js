@@ -29,7 +29,11 @@
     const repeatRange = document.getElementById('event-repeat-range');
     const repeatUntil = document.getElementById('event-repeat-until');
     const eventStart = document.getElementById('event-start');
-    const repeatLabels = { daily: 'Daily', weekly: 'Weekly', biweekly: 'Every two weeks' };
+    const repeatNumber = document.getElementById('event-repeat-number');
+    const repeatInterval = document.getElementById('event-repeat-interval');
+    const repeatUnit = document.getElementById('event-repeat-unit');
+    const repeatUnits = { daily: 'day', weekly: 'week', monthly: 'month' };
+    const repeatLabels = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', biweekly: 'Every other week' };
     const panelStatus = document.getElementById('panel-status');
     const eventForm = document.getElementById('event-form');
     const eventList = document.getElementById('admin-event-list');
@@ -81,6 +85,11 @@
 
     function syncRepeatRange() {
         const repeating = repeatPattern.value !== 'none';
+        const unit = repeatUnits[repeatPattern.value];
+        repeatInterval.hidden = !unit;
+        repeatNumber.required = Boolean(unit);
+        repeatNumber.disabled = !unit || eventBusy;
+        repeatUnit.textContent = unit ? unit + (repeatNumber.valueAsNumber === 1 ? '' : 's') : '';
         repeatRange.hidden = !repeating;
         repeatUntil.required = repeating;
         repeatUntil.disabled = !repeating || eventBusy;
@@ -101,6 +110,8 @@
         document.getElementById('event-form-heading').textContent = event ? 'Edit event' : 'New event';
         saveEventButton.textContent = event ? 'Save changes' : 'Publish event';
         for (const key of eventFields) eventForm.elements.namedItem(key).value = event?.[key] ?? (key === 'frequency' ? 'none' : '');
+        if (event?.frequency === 'weekly' && event.repeatInterval === 2) repeatPattern.value = 'biweekly';
+        repeatNumber.value = event?.repeatInterval ?? 1;
         syncRepeatRange();
         setStatus(eventStatus, '');
         eventForm.hidden = false;
@@ -119,7 +130,11 @@
             const edit = document.createElement('button');
             const remove = document.createElement('button');
             title.textContent = event.title;
-            const repeat = event.repeatUntil ? ` · ${repeatLabels[event.frequency]} through ${event.repeatUntil}` : '';
+            const interval = event.repeatInterval;
+            const label = event.frequency === 'weekly' && interval === 2 ? 'Every other week'
+                : interval > 1 && repeatUnits[event.frequency] ? `Every ${interval} ${repeatUnits[event.frequency]}s`
+                : repeatLabels[event.frequency];
+            const repeat = event.repeatUntil ? ` · ${label} through ${event.repeatUntil}` : '';
             details.textContent = `${eventDate.format(new Date(event.startsAt))} CT · ${event.location}${repeat}`;
             actions.className = 'admin-actions';
             edit.type = remove.type = 'button';
@@ -179,7 +194,11 @@
         }
     }
 
-    repeatPattern.addEventListener('change', syncRepeatRange);
+    repeatPattern.addEventListener('change', () => {
+        repeatNumber.value = repeatPattern.value === 'biweekly' ? 2 : 1;
+        syncRepeatRange();
+    });
+    repeatNumber.addEventListener('input', syncRepeatRange);
     eventStart.addEventListener('change', syncRepeatRange);
     newEventButton.addEventListener('click', () => openEventForm());
     document.getElementById('cancel-event-btn').addEventListener('click', () => {
@@ -191,6 +210,7 @@
         const id = editingEventId;
         const view = eventView;
         const body = Object.fromEntries(new FormData(eventForm));
+        if (!repeatNumber.disabled) body.repeatInterval = repeatNumber.valueAsNumber;
         changeEvent(async () => {
             await api(id ? `/api/admin/events/${id}` : '/api/admin/events', { method: id ? 'PUT' : 'POST', body });
             if (view === eventView) closeEventForm();

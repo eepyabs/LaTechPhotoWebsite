@@ -52,10 +52,29 @@ function readText(value, label, max, { optional = false, multiline = false } = {
     return text;
 }
 
-const intervals = new Map([['daily', 1], ['weekly', 7], ['biweekly', 14]]);
+const maxRepeatInterval = 31;
+const maxRepeatDays = 366;
 const addDuration = (start, duration) => new Date(Date.parse(start) + duration).toISOString();
 
-function validate({ title, startsLocal, endsLocal, location, description, frequency = 'none', repeatUntil } = {}) {
+function* repeatDates(first, last, frequency, interval) {
+    if (frequency !== 'monthly') {
+        const step = (frequency === 'daily' ? 1 : 7) * interval * day;
+        for (let date = first + step; date <= last; date += step) yield date;
+        return;
+    }
+
+    const start = new Date(first);
+    const month = new Date(first);
+    const dayOfMonth = start.getUTCDate();
+    month.setUTCDate(1);
+    for (month.setUTCMonth(month.getUTCMonth() + interval); month.getTime() <= last;
+        month.setUTCMonth(month.getUTCMonth() + interval)) {
+        const candidate = new Date(month.getTime() + (dayOfMonth - 1) * day);
+        if (candidate.getUTCMonth() === month.getUTCMonth() && candidate.getTime() <= last) yield candidate.getTime();
+    }
+}
+
+function validate({ title, startsLocal, endsLocal, location, description, frequency = 'none', repeatUntil, repeatInterval } = {}) {
     const startsAt = parseLocal(startsLocal, 'Start time');
     const endsAt = parseLocal(endsLocal, 'End time');
     const duration = Date.parse(endsAt) - Date.parse(startsAt);
@@ -64,27 +83,36 @@ function validate({ title, startsLocal, endsLocal, location, description, freque
     const locationText = readText(location, 'Location', 200);
     const descriptionText = readText(description, 'Description', 2000, { optional: true, multiline: true });
     const repeatStarts = [];
+    if (frequency === 'biweekly') {
+        frequency = 'weekly';
+        repeatInterval = 2;
+    }
     if (frequency === 'none') {
         repeatUntil = null;
+        repeatInterval = 1;
     } else {
-        const interval = intervals.get(frequency);
-        if (!interval) throw new EventError('Choose a valid repeat pattern.');
+        if (!['daily', 'weekly', 'monthly'].includes(frequency)) throw new EventError('Choose a valid repeat pattern.');
+        if (repeatInterval === undefined) repeatInterval = 1;
+        if (!Number.isInteger(repeatInterval) || repeatInterval < 1 || repeatInterval > maxRepeatInterval) {
+            throw new EventError(`Repeat interval must be a whole number from 1 to ${maxRepeatInterval}.`);
+        }
         const first = Date.parse(`${startsLocal.slice(0, 10)}T00:00:00Z`);
         const last = typeof repeatUntil === 'string' && /^[2-9]\d{3}-\d{2}-\d{2}$/.test(repeatUntil)
             ? Date.parse(`${repeatUntil}T00:00:00Z`) : NaN;
         if (!Number.isFinite(last) || new Date(last).toISOString().slice(0, 10) !== repeatUntil) {
             throw new EventError('Choose a valid repeat-through date.');
         }
-        if (last < first + interval * day) throw new EventError('The date range must include at least one repeat.');
-        if (last - first > 366 * day) throw new EventError('The repeat-through date must be within 366 days of the first event.');
-        for (let date = first + interval * day; date <= last; date += interval * day) {
+        if (last - first > maxRepeatDays * day) throw new EventError(`The repeat-through date must be within ${maxRepeatDays} days of the first event.`);
+        for (const date of repeatDates(first, last, frequency, repeatInterval)) {
             const local = new Date(date).toISOString().slice(0, 10) + startsLocal.slice(10);
             repeatStarts.push(parseLocal(local, `Repeat on ${local.slice(0, 10)}`));
         }
+        if (!repeatStarts.length) throw new EventError('The date range must include at least one repeat.');
     }
     const lastEndsAt = repeatStarts.length ? addDuration(repeatStarts.at(-1), duration) : null;
     if (lastEndsAt?.startsWith('+')) throw new EventError('The final occurrence is outside the supported year range.');
-    return [titleText, startsAt, endsAt, locationText, descriptionText, frequency, repeatUntil, JSON.stringify(repeatStarts), lastEndsAt];
+    return [titleText, startsAt, endsAt, locationText, descriptionText, frequency, repeatUntil, repeatInterval,
+        JSON.stringify(repeatStarts), lastEndsAt];
 }
 
 function migrate(db) {
@@ -104,7 +132,26 @@ function migrate(db) {
             ALTER TABLE events ADD COLUMN repeatStarts TEXT NOT NULL DEFAULT '[]';
             ALTER TABLE events ADD COLUMN lastEndsAt TEXT;
             PRAGMA user_version=1;`);
-        else if (version !== 1) throw new Error(`Unsupported events schema ${version}`);
+        if (version === 0 || version === 1) db.exec(`
+            CREATE TABLE events_v2 (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, startsAt TEXT NOT NULL, endsAt TEXT NOT NULL,
+                location TEXT NOT NULL, description TEXT NOT NULL, updatedAt TEXT NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 0,
+                frequency TEXT NOT NULL DEFAULT 'none' CHECK (frequency IN ('none', 'daily', 'weekly', 'monthly')),
+                repeatUntil TEXT, repeatStarts TEXT NOT NULL DEFAULT '[]', lastEndsAt TEXT,
+                repeatInterval INTEGER NOT NULL DEFAULT 1 CHECK (repeatInterval BETWEEN 1 AND ${maxRepeatInterval}),
+                CHECK (endsAt > startsAt)
+            ) STRICT;
+            INSERT INTO events_v2 (id, title, startsAt, endsAt, location, description, updatedAt, revision,
+                frequency, repeatUntil, repeatStarts, lastEndsAt, repeatInterval)
+            SELECT id, title, startsAt, endsAt, location, description, updatedAt, revision,
+                CASE frequency WHEN 'biweekly' THEN 'weekly' ELSE frequency END, repeatUntil, repeatStarts, lastEndsAt,
+                CASE frequency WHEN 'biweekly' THEN 2 ELSE 1 END FROM events;
+            DROP TABLE events;
+            ALTER TABLE events_v2 RENAME TO events;
+            CREATE INDEX events_by_start ON events(startsAt, id);
+            PRAGMA user_version=2;`);
+        else if (version !== 2) throw new Error(`Unsupported events schema ${version}`);
         db.exec('COMMIT');
     } catch (error) {
         db.exec('ROLLBACK');
@@ -117,15 +164,15 @@ function openEvents({ dataDir }) {
     try {
         db.exec('PRAGMA journal_mode=WAL');
         migrate(db);
-        const fields = 'id, title, startsAt, endsAt, location, description, frequency, repeatUntil';
+        const fields = 'id, title, startsAt, endsAt, location, description, frequency, repeatUntil, repeatInterval';
         const q = {
             upcoming: db.prepare(`SELECT ${fields}, repeatStarts FROM events WHERE coalesce(lastEndsAt, endsAt) > ?`),
             all: db.prepare(`SELECT ${fields} FROM events ORDER BY startsAt DESC, id`),
             get: db.prepare(`SELECT ${fields}, updatedAt, revision, repeatStarts FROM events WHERE id=?`),
             insert: db.prepare(`INSERT INTO events (${fields}, repeatStarts, lastEndsAt, updatedAt)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${fields}`),
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${fields}`),
             update: db.prepare(`UPDATE events SET title=?, startsAt=?, endsAt=?, location=?, description=?, frequency=?, repeatUntil=?,
-                repeatStarts=?, lastEndsAt=?, updatedAt=?, revision=revision+1 WHERE id=? RETURNING ${fields}`),
+                repeatInterval=?, repeatStarts=?, lastEndsAt=?, updatedAt=?, revision=revision+1 WHERE id=? RETURNING ${fields}`),
             remove: db.prepare('DELETE FROM events WHERE id=?'),
         };
         return {

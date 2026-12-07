@@ -259,12 +259,13 @@ body.lightbox-open { overflow: hidden; }
 .icon-button { display: grid; place-items: center; width: 44px; height: 44px; color: inherit; background: transparent; border: 1px solid var(--stage-line); }
 .icon-button:hover { background: var(--beam); color: var(--stage); }
 
-.events-list, .people-grid { display: grid; gap: 24px; }
-.event-card { padding: 24px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.event-card h3 { margin: 10px 0; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.event-card { overflow-wrap: anywhere; }
 .event-description { white-space: pre-line; }
+.event-repeat { color: var(--muted); }
 .event-calendar { margin-top: 16px; }
-.people-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.event-list-status { margin: 0; padding-block: clamp(38px, 6vw, 85px); color: var(--muted); }
+.people-grid { display: grid; gap: 24px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .person-card { min-width: 0; border-bottom: 1px solid var(--line); padding-bottom: 24px; }
 .person-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: center 37%; margin-bottom: 15px; }
 .role { margin: 0 0 6px; color: var(--key); font-size: .84rem; font-weight: 750; }

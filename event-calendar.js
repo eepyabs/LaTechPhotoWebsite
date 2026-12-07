@@ -41,7 +41,7 @@ module.exports = function eventCalendar(event) {
     const times = repeatCount ? [
         `DTSTART;TZID=${zone}:${localDate(event.startsAt)}`,
         `DTEND;TZID=${zone}:${localDate(event.endsAt)}`,
-        `RRULE:FREQ=${event.frequency === 'daily' ? 'DAILY' : 'WEEKLY'};INTERVAL=${event.frequency === 'biweekly' ? 2 : 1};COUNT=${repeatCount + 1}`,
+        `RRULE:FREQ=${event.frequency.toUpperCase()};INTERVAL=${event.repeatInterval};COUNT=${repeatCount + 1}`,
     ] : [`DTSTART:${date(event.startsAt)}`, `DTEND:${date(event.endsAt)}`];
     return [
         'BEGIN:VCALENDAR',

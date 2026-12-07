@@ -190,6 +190,52 @@ test('event publishing validates the recurrence pattern and inclusive date range
     assert.match(calendar, /RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=2\r\n/);
 });
 
+test('monthly repeats skip months without the starting day and export a bounded series', async t => {
+    const { call, session, events } = await fixture(t);
+    const event = await publish(call, session('admin'), {
+        ...input, startsLocal: '2090-01-31T18:30', endsLocal: '2090-01-31T20:00',
+        frequency: 'monthly', repeatInterval: 1, repeatUntil: '2090-05-31',
+    });
+    assert.deepEqual(events.get(event.id).repeatStarts, ['2090-03-31T23:30:00.000Z', '2090-05-31T23:30:00.000Z']);
+    const calendar = await (await call(`/api/events/${event.id}.ics`)).text();
+    assert.match(calendar, /RRULE:FREQ=MONTHLY;INTERVAL=1;COUNT=3\r\n/);
+});
+
+test('custom repeat intervals persist and apply to the next occurrence and calendar export', async t => {
+    const { call, session, dataDir } = await fixture(t);
+    const user = session('admin');
+    const event = await publish(call, user, { ...weekly, repeatInterval: 3, repeatUntil: '2090-04-20' });
+    const reopened = openEvents({ dataDir });
+    try {
+        assert.equal(reopened.all()[0].repeatInterval, 3);
+        assert.equal(reopened.upcoming('2090-03-10T12:00:00.000Z')[0].startsAt, '2090-03-27T23:30:00.000Z');
+    } finally { reopened.close(); }
+    const calendar = await (await call(`/api/events/${event.id}.ics`)).text();
+    assert.match(calendar, /RRULE:FREQ=WEEKLY;INTERVAL=3;COUNT=3\r\n/);
+    for (const repeatInterval of [0, 1.5, 32, '3', null]) {
+        const response = await call(`/api/admin/events/${event.id}`, {
+            method: 'PUT', user, body: { ...weekly, repeatInterval },
+        });
+        assert.equal(response.status, 400);
+    }
+});
+
+test('public events are sorted by the next occurrence, not the original series start', async t => {
+    const { call, session, events } = await fixture(t);
+    const user = session('admin');
+    const series = await publish(call, user, weekly);
+    const later = await publish(call, user, { ...input, title: 'Later', startsLocal: '2090-03-15T18:30', endsLocal: '2090-03-15T20:00' });
+    const sooner = await publish(call, user, { ...input, title: 'Sooner', startsLocal: '2090-03-10T18:30', endsLocal: '2090-03-10T20:00' });
+    assert.deepEqual(events.upcoming('2090-03-08T12:00:00.000Z').map(event => event.id), [sooner.id, series.id, later.id]);
+});
+
+test('public events page has no hardcoded meeting or visible section headers', async t => {
+    const { call } = await fixture(t);
+    const page = await (await call('/Events.html')).text();
+    assert.doesNotMatch(page, /Weekly meeting|Upcoming events|<h1>Club events/);
+    assert.match(page, /data-events-list/);
+});
+
 test('opening an existing events database preserves existing one-time events and enables repeats', t => {
     const { DatabaseSync } = require('node:sqlite');
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'events-legacy-'));
@@ -211,4 +257,33 @@ test('opening an existing events database preserves existing one-time events and
     const reopened = openEvents({ dataDir });
     try { assert.equal(reopened.all()[0].repeatUntil, weekly.repeatUntil); }
     finally { reopened.close(); }
+});
+
+test('existing every-other-week events retain their schedule and revisions after migration', t => {
+    const { DatabaseSync } = require('node:sqlite');
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'events-v1-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const old = new DatabaseSync(path.join(dataDir, 'events.sqlite'));
+    try {
+        old.exec(`CREATE TABLE events (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, startsAt TEXT NOT NULL, endsAt TEXT NOT NULL,
+            location TEXT NOT NULL, description TEXT NOT NULL, updatedAt TEXT NOT NULL,
+            revision INTEGER NOT NULL DEFAULT 0, frequency TEXT NOT NULL DEFAULT 'none'
+                CHECK (frequency IN ('none', 'daily', 'weekly', 'biweekly')),
+            repeatUntil TEXT, repeatStarts TEXT NOT NULL DEFAULT '[]', lastEndsAt TEXT,
+            CHECK (endsAt > startsAt)
+        ) STRICT;
+        INSERT INTO events VALUES ('old-series', 'Film meetup', '2090-03-07T00:30:00.000Z',
+            '2090-03-07T02:00:00.000Z', 'Studio', '', '2026-12-07T12:00:00.000Z', 4,
+            'biweekly', '2090-03-20', '["2090-03-20T23:30:00.000Z"]', '2090-03-21T01:00:00.000Z');
+        PRAGMA user_version=1;`);
+    } finally { old.close(); }
+    const store = openEvents({ dataDir });
+    try {
+        const event = store.get('old-series');
+        assert.equal(event.frequency, 'weekly');
+        assert.equal(event.repeatInterval, 2);
+        assert.equal(event.revision, 4);
+        assert.equal(store.upcoming('2090-03-08T12:00:00.000Z')[0].startsAt, '2090-03-20T23:30:00.000Z');
+    } finally { store.close(); }
 });

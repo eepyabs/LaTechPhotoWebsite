@@ -89,9 +89,17 @@
                         <option value="none">Does not repeat</option>
                         <option value="daily">Daily</option>
                         <option value="weekly">Weekly</option>
-                        <option value="biweekly">Every two weeks</option>
+                        <option value="biweekly">Every other week</option>
+                        <option value="monthly">Monthly</option>
                     </select>
                     <div class="event-repeat-range" id="event-repeat-range" hidden>
+                        <div class="event-repeat-interval" id="event-repeat-interval" hidden>
+                            <label for="event-repeat-number">Repeat every</label>
+                            <div>
+                                <input id="event-repeat-number" name="repeatInterval" type="number" min="1" max="31" step="1" value="1" aria-describedby="event-repeat-unit" disabled>
+                                <span id="event-repeat-unit"></span>
+                            </div>
+                        </div>
                         <label for="event-repeat-until">Repeat through</label>
                         <input id="event-repeat-until" name="repeatUntil" type="date" aria-describedby="event-repeat-help" disabled>
                         <p id="event-repeat-help">Repeats begin on the start date above and use the same Central start time and duration. The repeat-through date is inclusive, up to 366 days after the start.</p>

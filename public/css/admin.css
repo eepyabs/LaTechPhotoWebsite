@@ -56,6 +56,9 @@
 .admin-events .admin-card { margin-top: 16px; }
 .event-repeat-range { display: grid; gap: 8px; padding-block: 10px; border-block: 1px solid var(--line); }
 .event-repeat-range p { margin: 0; font-size: .88rem; color: var(--muted); }
+.event-repeat-interval { display: grid; gap: 8px; }
+.event-repeat-interval div { display: flex; align-items: center; gap: 10px; }
+.event-repeat-interval input { width: 5rem; }
 .admin-event-list { padding: 0; margin: 8px 0 0; list-style: none; }
 .admin-event-list li { padding: 14px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .admin-event-list li > p:last-of-type { margin: 4px 0 10px; color: var(--muted); }
