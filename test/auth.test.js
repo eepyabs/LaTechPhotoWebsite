@@ -43,6 +43,19 @@ test('authenticate accepts the right password, hides unknown accounts, throttles
     assert.equal(auth.authenticate({ login: 'admin', password: pw, ip: '9.9.9.9' }).ok, true, 'throttle follows login+ip, not the account');
 });
 
+test('whole-IP budget limits guessing spread across many usernames', t => {
+    const { auth } = makeAuth(t);
+    // Spread failures over distinct logins so the per-login limit never trips.
+    for (let i = 0; i < 30; i++) {
+        const r = auth.authenticate({ login: `attacker${i}`, password: 'wrong password', ip: '5.5.5.5' });
+        assert.equal(r.reason, 'bad_login', `attempt ${i} should still be bad_login, got ${r.reason}`);
+    }
+    // The 31st try from that IP is refused even for a brand-new login.
+    assert.equal(auth.authenticate({ login: 'brandnewlogin', password: 'wrong password', ip: '5.5.5.5' }).reason, 'throttled');
+    // Other IPs keep their own budget.
+    assert.equal(auth.authenticate({ login: 'brandnewlogin', password: 'wrong password', ip: '5.5.5.6' }).reason, 'bad_login');
+});
+
 test('sessions authenticate, slide, and die on logout, disable, password reset, and delete', t => {
     const { auth } = makeAuth(t);
     const admin = auth.createUser({ login: 'admin', password: pw, role: 'admin' });

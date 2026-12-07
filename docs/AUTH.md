@@ -11,7 +11,9 @@ The website ships a zero-dependency auth layer built on Node's own crypto and SQ
 
 ## Security properties
 
-- Login rate limit: 5 failures per login+IP per 15 minutes (429 + Retry-After).
+- Login rate limit: 5 failures per login+IP per 15 minutes **and** a whole-IP
+  budget of 30 failures per hour across all usernames (429 + Retry-After), so
+  neither guessing one password nor sweeping many usernames can hammer the door.
 - Unknown users still pay the hash cost, so timing does not reveal which logins exist.
 - Cookies: HttpOnly, SameSite=Lax, path `/`; **additionally `Secure` when `NODE_ENV=production`** — set that on any HTTPS server.
 - All state-changing endpoints also require header `x-requested-with: fetch`, a second CSRF barrier beyond SameSite.

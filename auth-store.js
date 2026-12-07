@@ -9,6 +9,10 @@ const scryptParams = { N: 1 << 15, r: 8, p: 1, keylen: 32, maxmem: 64 * 1024 * 1
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
 const ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
+// Whole-IP budget so guessing across many usernames is also bounded.
+// Sized generously because campus NAT puts many members behind one IP.
+const GLOBAL_ATTEMPT_WINDOW_MS = 60 * 60 * 1000;
+const GLOBAL_MAX_ATTEMPTS = 30;
 const loginPattern = /^[a-z0-9_.-]{3,32}$/;
 
 class AuthError extends Error {
@@ -161,17 +165,26 @@ function openAuth({ dataDir = process.env.GALLERY_DATA_DIR || defaultDir, scrypt
             let normalized = null;
             try { normalized = normalizeLogin(login); } catch { /* treated as a failed login below */ }
             const key = `${normalized ?? '-'}|${ip}`;
+            const globalKey = `*|${ip}`;
             const now = Date.now();
-            q.pruneAttempts.run(key, now - ATTEMPT_WINDOW_MS);
-            const attempts = q.attemptsLeft.get(key, now - ATTEMPT_WINDOW_MS);
-            if (attempts.n >= MAX_ATTEMPTS) {
-                return { ok: false, reason: 'throttled', retryAfterMs: attempts.first_at + ATTEMPT_WINDOW_MS - now };
+            // Per-login+IP stops targeted guessing; the per-IP total stops an
+            // attacker spreading the same guessing over many usernames.
+            const block = [key, globalKey].map(k => {
+                q.pruneAttempts.run(k, now - (k === globalKey ? GLOBAL_ATTEMPT_WINDOW_MS : ATTEMPT_WINDOW_MS));
+                const limit = k === globalKey ? GLOBAL_MAX_ATTEMPTS : MAX_ATTEMPTS;
+                const window = k === globalKey ? GLOBAL_ATTEMPT_WINDOW_MS : ATTEMPT_WINDOW_MS;
+                const attempts = q.attemptsLeft.get(k, now - window);
+                return attempts.n >= limit ? attempts.first_at + window - now : 0;
+            }).filter(ms => ms > 0);
+            if (block.length) {
+                return { ok: false, reason: 'throttled', retryAfterMs: Math.max(...block) };
             }
             const user = normalized ? q.userByLogin.get(normalized) : undefined;
             const candidate = typeof password === 'string' ? password.normalize('NFKC') : '';
             const verified = verifyPassword(candidate, user ? user.password_hash : dummyHash, scrypt);
             if (!user || !verified.ok) {
                 q.recordAttempt.run(key, now);
+                q.recordAttempt.run(globalKey, now);
                 return { ok: false, reason: 'bad_login' };
             }
             if (verified.needsRehash) q.setHash.run(hashPassword(candidate, scrypt), user.id);
