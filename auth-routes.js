@@ -67,7 +67,10 @@ module.exports = function authRoutes(auth, { events, secureCookies = process.env
         res.sendStatus(204);
     });
 
-    router.get('/api/auth/me', authenticated, (req, res) => res.json({ user: req.user }));
+    router.get('/api/auth/me', (req, res, next) => {
+        res.set('Cache-Control', 'no-store');
+        next();
+    }, authenticated, (req, res) => res.json({ user: req.user }));
 
     const admin = [authenticated, requireAdmin];
     router.get('/api/admin/users', admin, (req, res) => res.json({ users: auth.listUsers() }));

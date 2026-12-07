@@ -44,7 +44,7 @@ async function fixture(t) {
         const { id } = auth.createUser({ login: role, password: 'test fixture password', role });
         return auth.createSession(id);
     }
-    return { call, session, dataDir };
+    return { call, session, dataDir, events };
 }
 
 async function publish(call, user, body = input) {
@@ -128,4 +128,87 @@ test('event publishing rejects invalid dates, reversed ranges and DST gaps or re
     }
     const winter = await publish(call, user, { ...input, startsLocal: '2090-01-08T18:30', endsLocal: '2090-01-08T20:00' });
     assert.equal(winter.startsAt, '2090-01-09T00:30:00.000Z');
+});
+
+const weekly = {
+    ...input, startsLocal: '2090-03-06T18:30', endsLocal: '2090-03-06T20:00',
+    frequency: 'weekly', repeatUntil: '2090-03-20',
+};
+
+test('bounded weekly events stay at the same Central time across DST and export the whole series', async t => {
+    const { call, session, events } = await fixture(t);
+    const user = session('admin');
+    const event = await publish(call, user, weekly);
+    const adminList = await (await call('/api/admin/events', { user })).json();
+    assert.equal(adminList.events[0].frequency, 'weekly');
+    assert.equal(adminList.events[0].repeatUntil, '2090-03-20');
+    const next = events.upcoming('2090-03-08T12:00:00.000Z')[0];
+    assert.equal(next.id, event.id);
+    assert.equal(next.startsAt, '2090-03-13T23:30:00.000Z');
+    assert.equal(next.endsAt, '2090-03-14T01:00:00.000Z');
+    assert.equal(events.upcoming('2090-03-21T01:00:00.000Z').length, 0);
+    const calendar = await (await call(`/api/events/${event.id}.ics`)).text();
+    assert.match(calendar, /BEGIN:VTIMEZONE\r\nTZID:America\/Chicago\r\n/);
+    const vevent = calendar.split('BEGIN:VEVENT\r\n')[1];
+    assert.match(vevent, /DTSTART;TZID=America\/Chicago:20900306T183000\r\n/);
+    assert.match(vevent, /DTEND;TZID=America\/Chicago:20900306T200000\r\n/);
+    assert.match(vevent, /RRULE:FREQ=WEEKLY;INTERVAL=1;COUNT=3\r\n/);
+    assert.doesNotMatch(vevent, /RDATE:/);
+});
+
+test('admins can change the pattern, shorten the date range, or turn repeats off', async t => {
+    const { call, session, events, dataDir } = await fixture(t);
+    const user = session('admin');
+    const event = await publish(call, user, weekly);
+    const edit = `/api/admin/events/${event.id}`;
+    const calendar = `/api/events/${event.id}.ics`;
+    const replace = body => call(edit, { method: 'PUT', user, body });
+    assert.equal((await replace({ ...weekly, frequency: 'daily', repeatUntil: '2090-03-07' })).status, 200);
+    const reopened = openEvents({ dataDir });
+    try {
+        assert.equal(reopened.upcoming('2090-03-07T12:00:00.000Z')[0].startsAt, '2090-03-08T00:30:00.000Z');
+        assert.equal(reopened.upcoming('2090-03-08T02:00:00.000Z').length, 0);
+    } finally { reopened.close(); }
+    assert.match(await (await call(calendar)).text(), /RRULE:FREQ=DAILY;INTERVAL=1;COUNT=2\r\n/);
+    assert.equal((await replace({ ...weekly, frequency: 'none' })).status, 200);
+    assert.doesNotMatch(await (await call(calendar)).text(), /RRULE:|VTIMEZONE/);
+    assert.equal(events.upcoming('2090-03-08T12:00:00.000Z').length, 0);
+});
+
+test('event publishing validates the recurrence pattern and inclusive date range', async t => {
+    const { call, session } = await fixture(t);
+    const user = session('admin');
+    for (const override of [
+        { frequency: 'invalid' }, { repeatUntil: '' }, { repeatUntil: '2090-03-05' },
+        { repeatUntil: '2090-03-12' }, { repeatUntil: '2090-02-30' }, { repeatUntil: '2091-04-01' },
+    ]) {
+        const response = await call('/api/admin/events', { method: 'POST', user, body: { ...weekly, ...override } });
+        assert.equal(response.status, 400, JSON.stringify(override));
+    }
+    const event = await publish(call, user, { ...weekly, frequency: 'biweekly', repeatUntil: '2090-03-23' });
+    const calendar = await (await call(`/api/events/${event.id}.ics`)).text();
+    assert.match(calendar, /RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=2\r\n/);
+});
+
+test('opening an existing events database preserves existing one-time events and enables repeats', t => {
+    const { DatabaseSync } = require('node:sqlite');
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'events-legacy-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const old = new DatabaseSync(path.join(dataDir, 'events.sqlite'));
+    old.exec(`CREATE TABLE events (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, startsAt TEXT NOT NULL, endsAt TEXT NOT NULL,
+        location TEXT NOT NULL, description TEXT NOT NULL, updatedAt TEXT NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 0, CHECK (endsAt > startsAt)
+    ) STRICT;
+    INSERT INTO events VALUES ('legacy', 'Original event', '2090-03-07T00:30:00.000Z',
+        '2090-03-07T02:00:00.000Z', 'Studio', '', '2026-12-07T12:00:00.000Z', 0);`);
+    old.close();
+    const store = openEvents({ dataDir });
+    try {
+        assert.equal(store.all()[0].title, 'Original event');
+        store.update('legacy', weekly);
+    } finally { store.close(); }
+    const reopened = openEvents({ dataDir });
+    try { assert.equal(reopened.all()[0].repeatUntil, weekly.repeatUntil); }
+    finally { reopened.close(); }
 });

@@ -18,20 +18,25 @@
         return body;
     }
 
-    const loginView = document.getElementById('login-view');
+    const accessView = document.getElementById('admin-access-view');
+    const accessMessage = document.getElementById('admin-access-message');
+    const signInLink = document.getElementById('admin-sign-in');
     const panelView = document.getElementById('panel-view');
-    const loginForm = document.getElementById('login-form');
     const newAccountForm = document.getElementById('new-account-form');
     const usersBody = document.getElementById('users-body');
     const sessionLine = document.getElementById('session');
-    const loginStatus = document.getElementById('login-status');
+    const repeatPattern = document.getElementById('event-frequency');
+    const repeatRange = document.getElementById('event-repeat-range');
+    const repeatUntil = document.getElementById('event-repeat-until');
+    const eventStart = document.getElementById('event-start');
+    const repeatLabels = { daily: 'Daily', weekly: 'Weekly', biweekly: 'Every two weeks' };
     const panelStatus = document.getElementById('panel-status');
     const eventForm = document.getElementById('event-form');
     const eventList = document.getElementById('admin-event-list');
     const eventStatus = document.getElementById('event-status');
     const newEventButton = document.getElementById('new-event-btn');
     const saveEventButton = document.getElementById('save-event-btn');
-    const eventFields = ['title', 'startsLocal', 'endsLocal', 'location', 'description'];
+    const eventFields = ['title', 'startsLocal', 'endsLocal', 'location', 'description', 'frequency', 'repeatUntil'];
     const eventDate = new Intl.DateTimeFormat('en-US', {
         timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short',
     });
@@ -56,9 +61,12 @@
         return known[error.message] || error.message;
     }
 
-    function show(view) {
-        loginView.hidden = view !== 'login';
-        panelView.hidden = view !== 'panel';
+    function show(view, message) {
+        const isPanel = view === 'panel';
+        accessView.hidden = isPanel;
+        panelView.hidden = !isPanel;
+        accessMessage.textContent = message || 'Sign in with an admin account to manage the site.';
+        signInLink.hidden = Boolean(me);
         sessionLine.hidden = !me;
         if (me) sessionLine.textContent = `${me.login} (${me.role})`;
         if (view === 'panel') {
@@ -71,9 +79,18 @@
         }
     }
 
+    function syncRepeatRange() {
+        const repeating = repeatPattern.value !== 'none';
+        repeatRange.hidden = !repeating;
+        repeatUntil.required = repeating;
+        repeatUntil.disabled = !repeating || eventBusy;
+        repeatUntil.min = eventStart.value.slice(0, 10);
+    }
+
     function closeEventForm() {
         editingEventId = null;
         eventForm.reset();
+        syncRepeatRange();
         eventForm.hidden = true;
     }
 
@@ -83,7 +100,8 @@
         editingEventId = event?.id ?? null;
         document.getElementById('event-form-heading').textContent = event ? 'Edit event' : 'New event';
         saveEventButton.textContent = event ? 'Save changes' : 'Publish event';
-        for (const key of eventFields) eventForm.elements.namedItem(key).value = event?.[key] ?? '';
+        for (const key of eventFields) eventForm.elements.namedItem(key).value = event?.[key] ?? (key === 'frequency' ? 'none' : '');
+        syncRepeatRange();
         setStatus(eventStatus, '');
         eventForm.hidden = false;
         eventForm.elements.namedItem('title').focus();
@@ -101,7 +119,8 @@
             const edit = document.createElement('button');
             const remove = document.createElement('button');
             title.textContent = event.title;
-            details.textContent = `${eventDate.format(new Date(event.startsAt))} CT · ${event.location}`;
+            const repeat = event.repeatUntil ? ` · ${repeatLabels[event.frequency]} through ${event.repeatUntil}` : '';
+            details.textContent = `${eventDate.format(new Date(event.startsAt))} CT · ${event.location}${repeat}`;
             actions.className = 'admin-actions';
             edit.type = remove.type = 'button';
             edit.textContent = 'Edit';
@@ -150,15 +169,18 @@
             }
         } catch (error) {
             if (view !== eventView) return;
-            if (error.status === 401) { me = null; show('login'); setStatus(loginStatus, 'Signed out.'); return; }
+            if (handleAccessError(error)) return;
             setStatus(eventStatus, friendly(error), true);
         } finally {
             eventBusy = false;
             for (const control of eventForm.elements) control.disabled = false;
+            syncRepeatRange();
             newEventButton.disabled = false;
         }
     }
 
+    repeatPattern.addEventListener('change', syncRepeatRange);
+    eventStart.addEventListener('change', syncRepeatRange);
     newEventButton.addEventListener('click', () => openEventForm());
     document.getElementById('cancel-event-btn').addEventListener('click', () => {
         closeEventForm();
@@ -220,33 +242,27 @@
         setStatus(panelStatus, 'Working…');
         try { await fn(); await refresh(); setStatus(panelStatus, 'Saved.'); }
         catch (error) {
-            if (error.status === 401) { me = null; show('login'); setStatus(loginStatus, 'Signed out.'); return; }
+            if (handleAccessError(error)) return;
             setStatus(panelStatus, friendly(error), true);
         }
     }
 
-    loginForm.addEventListener('submit', async event => {
-        event.preventDefault();
-        setStatus(loginStatus, 'Signing in…');
-        try {
-            me = (await api('/api/auth/login', {
-                method: 'POST',
-                body: {
-                    login: document.getElementById('login-input').value,
-                    password: document.getElementById('password-input').value,
-                },
-            })).user;
-            loginForm.reset();
-            setStatus(loginStatus, '');
-            await refresh();
-            show('panel');
-        } catch (error) { setStatus(loginStatus, friendly(error), true); }
-    });
+    function handleAccessError(error) {
+        if (error.status === 401) {
+            me = null;
+            show('access', 'Sign in with an admin account to manage the site.');
+        } else if (error.message === 'admin_required') {
+            if (me) me.role = 'member';
+            show('access', 'This page is for administrators.');
+        } else return false;
+        return true;
+    }
 
     document.getElementById('logout-btn').addEventListener('click', async () => {
-        try { await api('/api/auth/logout', { method: 'POST' }); } catch { /* Cookie is cleared server-side anyway. */ }
-        me = null;
-        show('login');
+        try {
+            await api('/api/auth/logout', { method: 'POST' });
+            window.location.replace('/login.html');
+        } catch (error) { setStatus(panelStatus, `Could not sign out: ${friendly(error)}`, true); }
     });
 
     document.getElementById('new-account-btn').addEventListener('click', () => { newAccountForm.hidden = false; });
@@ -268,7 +284,13 @@
     });
 
     (async () => {
-        try { me = (await api('/api/auth/me')).user; await refresh(); show('panel'); }
-        catch { me = null; show('login'); }
+        try {
+            me = (await api('/api/auth/me')).user;
+            if (me.role !== 'admin') return show('access', 'This page is for administrators.');
+            await refresh();
+            show('panel');
+        } catch (error) {
+            if (!handleAccessError(error)) show('access', 'Could not load the admin panel. Try refreshing the page.');
+        }
     })();
 })();

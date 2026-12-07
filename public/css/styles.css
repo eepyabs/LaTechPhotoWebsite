@@ -89,6 +89,9 @@ svg { display: block; width: 1.15em; height: 1.15em; fill: none; stroke: current
 .nav-links a, .theme-toggle { display: inline-flex; min-height: 44px; align-items: center; font-size: .88rem; font-weight: 650; }
 .nav-links a { text-decoration: none; border-bottom: 2px solid transparent; }
 .nav-links a:hover, .nav-links a[aria-current='page'] { border-bottom-color: currentColor; color: var(--key); }
+.nav-account { display: inline-flex; align-items: center; gap: clamp(8px, 1.3vw, 18px); white-space: nowrap; }
+.nav-account a[hidden] { display: none; }
+.nav-account [data-admin-link] { color: var(--key); }
 .theme-toggle { border: 1px solid var(--control-line); background: transparent; color: var(--ink); padding: 0 11px; min-width: 55px; justify-content: center; }
 .theme-toggle:hover { background: var(--sheet); }
 
@@ -278,7 +281,7 @@ body.lightbox-open { overflow: hidden; }
 @media (max-width: 760px) {
     .nav { flex-wrap: wrap; gap: 0; padding-top: 8px; }
     .brand-logo { width: 39px; height: 39px; }
-    .nav-links { width: 100%; justify-content: space-between; gap: 4px; }
+    .nav-links { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; }
     .nav-links a, .theme-toggle { font-size: .77rem; }
     .theme-toggle { min-height: 38px; min-width: 44px; padding-inline: 5px; }
     .gallery-grid, .people-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

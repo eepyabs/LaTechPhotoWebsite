@@ -13,7 +13,38 @@
         toggle.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`);
     }
 
+    function initAccountNav() {
+        const account = document.querySelector('[data-account-link]');
+        if (!account) return;
+        const admin = document.querySelector('[data-admin-link]');
+        let revision = 0;
+        function render(user) {
+            account.textContent = user ? 'Account' : 'Log in';
+            if (admin) admin.hidden = user?.role !== 'admin';
+        }
+        async function refresh() {
+            const request = ++revision;
+            try {
+                const response = await fetch('/api/auth/me', { cache: 'no-store' });
+                const user = response.ok ? (await response.json()).user : null;
+                if (request === revision) render(user);
+            } catch {
+                if (request === revision) render(null);
+            }
+        }
+        window.addEventListener('club-session-change', event => {
+            revision++;
+            render(event.detail);
+        });
+        window.addEventListener('pageshow', event => {
+            if (event.persisted && !document.getElementById('site-login-form')) refresh();
+        });
+        // The account page drives the header from its own session check.
+        if (!document.getElementById('site-login-form')) refresh();
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        initAccountNav();
         document.querySelectorAll('[data-current-page]').forEach(pageMarker => {
             const currentPage = pageMarker.dataset.currentPage;
             const activeLink = document.querySelector(`[data-nav="${currentPage}"]`);

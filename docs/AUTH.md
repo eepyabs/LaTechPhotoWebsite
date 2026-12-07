@@ -48,4 +48,4 @@ Passwords are prompted, never argv/env, so they never enter shell history, `ps`,
 | `PATCH /api/admin/users/:id` | admin | `{"role": …}` or `{"status": …}` |
 | `DELETE /api/admin/users/:id` | admin | delete account and sessions |
 
-The panel UI lives at `/admin.html` (`public/admin.html`, `public/js/admin.js`, `public/css/admin.css`) and reuses the site's stylesheet and theme toggle.
+The public **Log in** link opens `/login.html`. Signed-in users can use **Account** to sign out. The header shows **Admin** only for an active administrator session; access to the management APIs is checked separately on the server. The panel UI lives at `/admin.html`.

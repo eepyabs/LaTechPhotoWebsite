@@ -5,6 +5,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const formatDate = new Intl.DateTimeFormat('en-US', {
         timeZone: 'America/Chicago', dateStyle: 'full', timeStyle: 'short',
     });
+    const formatDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', dateStyle: 'medium' });
+    const repeats = { daily: 'Daily', weekly: 'Weekly', biweekly: 'Every two weeks' };
     const element = (tag, text, className) => {
         const el = document.createElement(tag);
         el.textContent = text;
@@ -23,14 +25,19 @@ document.addEventListener('DOMContentLoaded', async () => {
             const end = element('time', formatDate.format(new Date(event.endsAt)));
             start.dateTime = event.startsAt;
             end.dateTime = event.endsAt;
+            const repeatLabel = event.repeatUntil ? repeats[event.frequency] : null;
+            if (repeatLabel) date.append(Date.parse(event.startsAt) <= Date.now() ? 'In progress: ' : 'Next: ');
             date.append(start, ' to ', end, ' (Central Time)');
             const location = element('p', '');
             location.append(element('strong', 'Location: '), event.location);
-            const add = element('a', 'Add to calendar (.ics)', 'button event-calendar');
+            const add = element('a', repeatLabel ? 'Add series to calendar (.ics)' : 'Add to calendar (.ics)', 'button event-calendar');
             add.href = `/api/events/${encodeURIComponent(event.id)}.ics`;
             add.download = '';
-            add.setAttribute('aria-label', `Add ${event.title} to calendar (.ics)`);
+            add.setAttribute('aria-label', repeatLabel
+                ? `Add series to calendar (.ics): ${event.title}`
+                : `Add to calendar (.ics): ${event.title}`);
             card.append(date, element('h3', event.title), location);
+            if (repeatLabel) card.append(element('p', `${repeatLabel} through ${formatDay.format(new Date(event.repeatUntil))}.`));
             if (event.description) card.append(element('p', event.description, 'event-description'));
             card.append(add);
             return card;

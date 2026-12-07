@@ -17,6 +17,9 @@
             </a>
             <div class="nav-links">
                 <span class="admin-session" id="session" hidden></span>
+                <div class="nav-account">
+                    <a href="/login.html" data-account-link>Log in</a>
+                </div>
                 <button class="theme-toggle" type="button" data-theme-toggle>Theme</button>
             </div>
         </nav>
@@ -25,16 +28,11 @@
     <main class="section admin-main">
         <h1>Admin</h1>
 
-        <section id="login-view" hidden>
-            <form id="login-form" class="admin-card login-card" autocomplete="on">
-                <h2>Sign in</h2>
-                <label for="login-input">Login</label>
-                <input id="login-input" name="username" autocomplete="username" required>
-                <label for="password-input">Password</label>
-                <input id="password-input" name="password" type="password" autocomplete="current-password" required>
-                <button class="button" type="submit">Sign in</button>
-                <p class="admin-status" id="login-status" role="alert"></p>
-            </form>
+        <section id="admin-access-view" class="admin-card" aria-labelledby="admin-access-heading">
+            <h2 id="admin-access-heading">Admin access</h2>
+            <p id="admin-access-message" role="status">Sign in with an admin account to manage the site.</p>
+            <a class="button" id="admin-sign-in" href="/login.html?next=admin">Log in</a>
+            <a class="text-link" href="/">Back to home</a>
         </section>
 
         <section id="panel-view" hidden>
@@ -86,6 +84,18 @@
                     <input id="event-start" name="startsLocal" type="datetime-local" aria-describedby="event-time-note" required>
                     <label for="event-end">Ends</label>
                     <input id="event-end" name="endsLocal" type="datetime-local" aria-describedby="event-time-note" required>
+                    <label for="event-frequency">Repeats</label>
+                    <select id="event-frequency" name="frequency" aria-controls="event-repeat-range">
+                        <option value="none">Does not repeat</option>
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="biweekly">Every two weeks</option>
+                    </select>
+                    <div class="event-repeat-range" id="event-repeat-range" hidden>
+                        <label for="event-repeat-until">Repeat through</label>
+                        <input id="event-repeat-until" name="repeatUntil" type="date" aria-describedby="event-repeat-help" disabled>
+                        <p id="event-repeat-help">Repeats begin on the start date above and use the same Central start time and duration. The repeat-through date is inclusive, up to 366 days after the start.</p>
+                    </div>
                     <label for="event-location">Location</label>
                     <input id="event-location" name="location" maxlength="200" required>
                     <label for="event-description">Description (optional)</label>

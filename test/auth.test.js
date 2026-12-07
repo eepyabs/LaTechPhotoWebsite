@@ -132,7 +132,7 @@ async function makeServer(t) {
         }
         let json = null;
         try { json = await response.clone().json(); } catch { /* not JSON */ }
-        return { status: response.status, json };
+        return { status: response.status, headers: response.headers, json };
     }
     return { auth, call, cookies };
 }
@@ -175,7 +175,9 @@ test('the CLI resets a password and logs that account out', t => {
 test('HTTP: locked down until login, admin-only after, sign-out revokes', async t => {
     const { auth, call, cookies } = await makeServer(t);
     const admin = auth.createUser({ login: 'admin', password: pw, role: 'admin' });
-    assert.deepEqual((await call('/api/auth/me')).json, { error: 'authentication_required' });
+    const anonymous = await call('/api/auth/me');
+    assert.deepEqual(anonymous.json, { error: 'authentication_required' });
+    assert.equal(anonymous.headers.get('cache-control'), 'no-store');
     assert.equal((await call('/api/admin/users')).status, 401);
     assert.equal((await call('/api/auth/login', { method: 'POST', body: { login: 'admin', password: pw }, headers: { 'x-requested-with': 'form' } })).status, 403);
     assert.deepEqual((await call('/api/auth/login', { method: 'POST', body: { login: 'admin', password: 'nope nope nope' } })).json, { error: 'bad_login' });
