@@ -26,7 +26,19 @@
     const sessionLine = document.getElementById('session');
     const loginStatus = document.getElementById('login-status');
     const panelStatus = document.getElementById('panel-status');
+    const eventForm = document.getElementById('event-form');
+    const eventList = document.getElementById('admin-event-list');
+    const eventStatus = document.getElementById('event-status');
+    const newEventButton = document.getElementById('new-event-btn');
+    const saveEventButton = document.getElementById('save-event-btn');
+    const eventFields = ['title', 'startsLocal', 'endsLocal', 'location', 'description'];
+    const eventDate = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Chicago', dateStyle: 'medium', timeStyle: 'short',
+    });
     let me = null;
+    let editingEventId = null;
+    let eventBusy = false;
+    let eventView = 0;
 
     function setStatus(el, message, isError = false) {
         el.textContent = message || '';
@@ -49,7 +61,119 @@
         panelView.hidden = view !== 'panel';
         sessionLine.hidden = !me;
         if (me) sessionLine.textContent = `${me.login} (${me.role})`;
+        if (view === 'panel') {
+            loadEvents();
+        } else {
+            eventView++;
+            closeEventForm();
+            eventList.replaceChildren();
+            setStatus(eventStatus, '');
+        }
     }
+
+    function closeEventForm() {
+        editingEventId = null;
+        eventForm.reset();
+        eventForm.hidden = true;
+    }
+
+    function openEventForm(event) {
+        if (eventBusy) return;
+        eventForm.reset();
+        editingEventId = event?.id ?? null;
+        document.getElementById('event-form-heading').textContent = event ? 'Edit event' : 'New event';
+        saveEventButton.textContent = event ? 'Save changes' : 'Publish event';
+        for (const key of eventFields) eventForm.elements.namedItem(key).value = event?.[key] ?? '';
+        setStatus(eventStatus, '');
+        eventForm.hidden = false;
+        eventForm.elements.namedItem('title').focus();
+    }
+
+    async function refreshEvents() {
+        const view = eventView;
+        const { events } = await api('/api/admin/events');
+        if (view !== eventView) return;
+        eventList.replaceChildren(...events.map(event => {
+            const item = document.createElement('li');
+            const title = document.createElement('h3');
+            const details = document.createElement('p');
+            const actions = document.createElement('div');
+            const edit = document.createElement('button');
+            const remove = document.createElement('button');
+            title.textContent = event.title;
+            details.textContent = `${eventDate.format(new Date(event.startsAt))} CT · ${event.location}`;
+            actions.className = 'admin-actions';
+            edit.type = remove.type = 'button';
+            edit.textContent = 'Edit';
+            remove.textContent = 'Delete';
+            edit.addEventListener('click', () => openEventForm(event));
+            remove.addEventListener('click', () => {
+                if (eventBusy || !window.confirm(`Delete “${event.title}” from the public events page?`)) return;
+                changeEvent(async () => {
+                    await api(`/api/admin/events/${event.id}`, { method: 'DELETE' });
+                    if (editingEventId === event.id) closeEventForm();
+                }, 'Event deleted.');
+            });
+            actions.append(edit, remove);
+            item.append(title, details, actions);
+            return item;
+        }));
+        if (!events.length) {
+            const empty = document.createElement('li');
+            empty.textContent = 'No events have been posted yet.';
+            eventList.append(empty);
+        }
+    }
+
+    async function loadEvents() {
+        const view = eventView;
+        try { await refreshEvents(); }
+        catch (error) {
+            if (view === eventView) setStatus(eventStatus, `Could not load events: ${friendly(error)}`, true);
+        }
+    }
+
+    async function changeEvent(operation, message) {
+        if (eventBusy) return;
+        eventBusy = true;
+        const view = eventView;
+        for (const control of eventForm.elements) control.disabled = true;
+        newEventButton.disabled = true;
+        setStatus(eventStatus, 'Working…');
+        try {
+            await operation();
+            if (view !== eventView) return;
+            setStatus(eventStatus, message);
+            try { await refreshEvents(); }
+            catch {
+                if (view === eventView) setStatus(eventStatus, `${message} Reload this page to refresh the list.`, true);
+            }
+        } catch (error) {
+            if (view !== eventView) return;
+            if (error.status === 401) { me = null; show('login'); setStatus(loginStatus, 'Signed out.'); return; }
+            setStatus(eventStatus, friendly(error), true);
+        } finally {
+            eventBusy = false;
+            for (const control of eventForm.elements) control.disabled = false;
+            newEventButton.disabled = false;
+        }
+    }
+
+    newEventButton.addEventListener('click', () => openEventForm());
+    document.getElementById('cancel-event-btn').addEventListener('click', () => {
+        closeEventForm();
+        newEventButton.focus();
+    });
+    eventForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const id = editingEventId;
+        const view = eventView;
+        const body = Object.fromEntries(new FormData(eventForm));
+        changeEvent(async () => {
+            await api(id ? `/api/admin/events/${id}` : '/api/admin/events', { method: id ? 'PUT' : 'POST', body });
+            if (view === eventView) closeEventForm();
+        }, id ? 'Event updated.' : 'Event published.');
+    });
 
     async function refresh() {
         const { users } = await api('/api/admin/users');

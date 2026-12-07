@@ -1,5 +1,6 @@
 const express = require('express');
 const { AuthError, SESSION_MS } = require('./auth-store');
+const eventRoutes = require('./events-routes');
 
 const COOKIE = 'lp_session';
 
@@ -39,7 +40,7 @@ function sendError(res, error) {
     res.status(status).json({ error: status === 500 ? 'server_error' : error.message });
 }
 
-module.exports = function authRoutes(auth, { secureCookies = process.env.NODE_ENV === 'production' } = {}) {
+module.exports = function authRoutes(auth, { events, secureCookies = process.env.NODE_ENV === 'production' } = {}) {
     const router = express.Router();
     const json = express.json({ limit: '16kb' });
     const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: secureCookies, path: '/' };
@@ -102,6 +103,7 @@ module.exports = function authRoutes(auth, { secureCookies = process.env.NODE_EN
         catch (error) { sendError(res, error); }
     });
 
+    if (events) router.use(eventRoutes(events, { admin, csrfGuard, json }));
     router.use('/api', (req, res) => res.status(404).json({ error: 'not_found' }));
     router.use((error, req, res, next) => {
         if (error instanceof SyntaxError && 'body' in error) return res.status(400).json({ error: 'invalid_json' });

@@ -42,6 +42,7 @@
                 <h2>Accounts</h2>
                 <div class="admin-row">
                     <button class="button" id="new-account-btn" type="button">New account</button>
+                    <a class="button button-quiet" href="#admin-events">Manage events</a>
                     <button class="button button-quiet" id="logout-btn" type="button">Sign out</button>
                 </div>
             </div>
@@ -66,8 +67,38 @@
                     <tbody id="users-body"></tbody>
                 </table>
             </div>
+            <p class="admin-status" id="panel-status" role="status"></p>
+
+            <section class="admin-events" id="admin-events" aria-labelledby="admin-events-heading">
+                <div class="admin-toolbar">
+                    <h2 id="admin-events-heading">Events</h2>
+                    <div class="admin-row">
+                        <a class="button button-quiet" href="/Events.html">View public events</a>
+                        <button class="button" id="new-event-btn" type="button">New event</button>
+                    </div>
+                </div>
+                <form id="event-form" class="admin-card" hidden>
+                    <h3 id="event-form-heading">New event</h3>
+                    <p id="event-time-note">Enter start and end times in Central Time (Ruston).</p>
+                    <label for="event-title">Title</label>
+                    <input id="event-title" name="title" maxlength="120" required>
+                    <label for="event-start">Starts</label>
+                    <input id="event-start" name="startsLocal" type="datetime-local" aria-describedby="event-time-note" required>
+                    <label for="event-end">Ends</label>
+                    <input id="event-end" name="endsLocal" type="datetime-local" aria-describedby="event-time-note" required>
+                    <label for="event-location">Location</label>
+                    <input id="event-location" name="location" maxlength="200" required>
+                    <label for="event-description">Description (optional)</label>
+                    <textarea id="event-description" name="description" rows="4" maxlength="2000"></textarea>
+                    <div class="admin-row">
+                        <button class="button" id="save-event-btn" type="submit">Publish event</button>
+                        <button class="button button-quiet" id="cancel-event-btn" type="button">Cancel</button>
+                    </div>
+                </form>
+                <p class="admin-status" id="event-status" role="status"></p>
+                <ul class="admin-event-list" id="admin-event-list"></ul>
+            </section>
         </section>
-        <p class="admin-status" id="panel-status" role="status"></p>
     </main>
 
     <script src="/js/site.js"></script>

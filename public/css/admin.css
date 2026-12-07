@@ -19,8 +19,8 @@
 .login-card { margin-inline: auto; }
 .admin-card h2, .admin-card h3 { margin-bottom: 4px; }
 .admin-card label { font-size: .84rem; font-weight: 650; color: var(--muted); }
-.admin-card input, .admin-card select {
-    min-height: 44px; padding: 8px 12px; font: inherit;
+.admin-card input, .admin-card select, .admin-card textarea {
+    min-height: 44px; min-width: 0; padding: 8px 12px; font: inherit;
     background: var(--paper); color: var(--ink); border: 1px solid var(--control-line);
 }
 .admin-card .button { justify-content: center; margin-top: 6px; }
@@ -48,3 +48,9 @@
 .admin-status { min-height: 1.4em; margin-top: 8px; font-weight: 650; color: var(--muted); }
 .admin-status[data-error] { color: #b3423a; }
 [data-theme='dark'] .admin-status[data-error] { color: #ef8a80; }
+
+.admin-events { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 24px; }
+.admin-events .admin-card { margin-top: 16px; }
+.admin-event-list { padding: 0; margin: 8px 0 0; list-style: none; }
+.admin-event-list li { padding: 14px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.admin-event-list li > p:last-of-type { margin: 4px 0 10px; color: var(--muted); }

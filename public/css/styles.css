@@ -257,8 +257,10 @@ body.lightbox-open { overflow: hidden; }
 .icon-button:hover { background: var(--beam); color: var(--stage); }
 
 .events-list, .people-grid { display: grid; gap: 24px; }
-.event-card { padding: 24px 0; border-top: 1px solid var(--line); }
+.event-card { padding: 24px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 .event-card h3 { margin: 10px 0; }
+.event-description { white-space: pre-line; }
+.event-calendar { margin-top: 16px; }
 .people-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .person-card { min-width: 0; border-bottom: 1px solid var(--line); padding-bottom: 24px; }
 .person-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: center 37%; margin-bottom: 15px; }
