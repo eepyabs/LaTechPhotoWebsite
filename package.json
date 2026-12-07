@@ -7,6 +7,9 @@
   "scripts": {
     "start": "node index.js",
     "gallery:init": "node gallery-store.js",
+    "auth:create-admin": "node auth-cli.js create-admin",
+    "auth:create-user": "node auth-cli.js create-user",
+    "auth:reset-password": "node auth-cli.js reset-password",
     "test": "node --test"
   },
   "repository": {

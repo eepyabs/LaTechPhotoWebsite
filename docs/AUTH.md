@@ -1,0 +1,49 @@
+# Admin Accounts and Login
+
+The website ships a zero-dependency auth layer built on Node's own crypto and SQLite. Passwords are **scrypt** hashes (memory-hard, OWASP-recommended class; same family as Django's default) with a per-user random salt, stored server-side only. Login state is a **random opaque session token in SQLite** sent as an HttpOnly cookie — the classic WordPress/Django/Laravel pattern, chosen over JWT because an admin can disable an account and its sessions die instantly.
+
+## Where credentials live
+
+- `auth.sqlite` inside `GALLERY_DATA_DIR` — same directory as `gallery.sqlite`, so the existing whole-directory backup procedure covers accounts too.
+- Tables: `users` (login, scrypt hash, role `admin`/`member`, status `active`/`disabled`), `sessions` (SHA-256 of token, expiry, sliding 14-day life), `login_attempts` (rate limiting).
+- The Discord bot does not touch this file; the gallery DB is untouched, so the bot is unaffected.
+- Password format is `scrypt$N$r$p$salt$hash`, so raising the cost later transparently rehashes everyone on their next successful login.
+
+## Security properties
+
+- Login rate limit: 5 failures per login+IP per 15 minutes (429 + Retry-After).
+- Unknown users still pay the hash cost, so timing does not reveal which logins exist.
+- Cookies: HttpOnly, SameSite=Lax, path `/`; **additionally `Secure` when `NODE_ENV=production`** — set that on any HTTPS server.
+- All state-changing endpoints also require header `x-requested-with: fetch`, a second CSRF barrier beyond SameSite.
+- Lockout guards: the last active admin cannot be demoted, disabled, or deleted; nobody can disable or delete their own account.
+
+## First boot
+
+```sh
+npm run auth:create-admin          # interactive prompts; refuses if an admin exists
+npm run auth:create-user -- login  # member account
+npm run auth:reset-password -- login  # recovery; also signs that account out
+```
+
+Passwords are prompted, never argv/env, so they never enter shell history, `ps`, or git.
+
+## Deployment notes
+
+- Behind nginx or another proxy set `TRUST_PROXY=1`, otherwise every login attempt shares the proxy's IP and the rate limiter treats the whole club as one attacker.
+- Set `NODE_ENV=production` on an HTTPS deployment so cookies carry `Secure`.
+- Without `auth.sqlite` present, the public site is unchanged; only `/admin.html` and `/api/auth/*`, `/api/admin/*` are new.
+
+## Endpoints
+
+| Route | Auth | Purpose |
+|---|---|---|
+| `POST /api/auth/login` | — | start a session (sets cookie) |
+| `POST /api/auth/logout` | — | end session |
+| `GET /api/auth/me` | any active session | current user |
+| `GET /api/admin/users` | admin | list accounts |
+| `POST /api/admin/users` | admin | create account `{login, password, role}` |
+| `POST /api/admin/users/:id/password` | admin | reset password (kills their sessions) |
+| `PATCH /api/admin/users/:id` | admin | `{"role": …}` or `{"status": …}` |
+| `DELETE /api/admin/users/:id` | admin | delete account and sessions |
+
+The panel UI lives at `/admin.html` (`public/admin.html`, `public/js/admin.js`, `public/css/admin.css`) and reuses the site's stylesheet and theme toggle.

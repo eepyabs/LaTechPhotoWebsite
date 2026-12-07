@@ -1,11 +1,14 @@
 const express = require('express');
 const path = require('node:path');
 const { openGallery } = require('./gallery-store');
+const { openAuth } = require('./auth-store');
 const galleryRoutes = require('./gallery-data');
+const authRoutes = require('./auth-routes');
 
-function createApp(store) {
+function createApp(store, auth) {
     const app = express();
     const publicDir = path.join(__dirname, 'public');
+    if (auth) app.use(authRoutes(auth));
     app.use(galleryRoutes(store));
     // The legacy gallery is an import source, never a public fallback.
     for (const dir of ['archive', 'assets', 'css', 'data', 'js', 'previews']) {
@@ -18,10 +21,15 @@ function createApp(store) {
 
 if (require.main === module) {
     const store = openGallery();
-    const server = createApp(store).listen(process.env.PORT || 80, () => {
+    const auth = openAuth({ dataDir: store.dataDir });
+    const app = createApp(store, auth);
+    // Behind nginx or similar, req.ip otherwise reports the proxy, which would
+    // pool every login attempt together. Set TRUST_PROXY=1 on proxied servers.
+    if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
+    const server = app.listen(process.env.PORT || 80, () => {
         console.log(`Gallery serving on port ${server.address().port} from ${store.dataDir}`);
     });
-    server.on('close', () => store.close());
+    server.on('close', () => { auth.close(); store.close(); });
 }
 
 module.exports = { createApp };

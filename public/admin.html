@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Admin · LaTech Photo Club</title>
+    <link rel="stylesheet" href="/css/styles.css">
+    <link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+    <header class="site-header">
+        <nav class="nav" aria-label="Main navigation">
+            <a class="brand-link" href="/">
+                <img class="brand-logo" src="/assets/logos/photo-club-logo.png" alt="LA Tech Photography Club logo">
+                <span>LaTech Photo Club</span>
+            </a>
+            <div class="nav-links">
+                <span class="admin-session" id="session" hidden></span>
+                <button class="theme-toggle" type="button" data-theme-toggle>Theme</button>
+            </div>
+        </nav>
+    </header>
+
+    <main class="section admin-main">
+        <h1>Admin</h1>
+
+        <section id="login-view" hidden>
+            <form id="login-form" class="admin-card login-card" autocomplete="on">
+                <h2>Sign in</h2>
+                <label for="login-input">Login</label>
+                <input id="login-input" name="username" autocomplete="username" required>
+                <label for="password-input">Password</label>
+                <input id="password-input" name="password" type="password" autocomplete="current-password" required>
+                <button class="button" type="submit">Sign in</button>
+                <p class="admin-status" id="login-status" role="alert"></p>
+            </form>
+        </section>
+
+        <section id="panel-view" hidden>
+            <div class="admin-toolbar">
+                <h2>Accounts</h2>
+                <div class="admin-row">
+                    <button class="button" id="new-account-btn" type="button">New account</button>
+                    <button class="button button-quiet" id="logout-btn" type="button">Sign out</button>
+                </div>
+            </div>
+            <form id="new-account-form" class="admin-card" hidden>
+                <h3>New account</h3>
+                <label for="new-login">Login</label>
+                <input id="new-login" autocomplete="off" required>
+                <label for="new-password">Password (10+ characters)</label>
+                <input id="new-password" type="password" autocomplete="new-password" required>
+                <label for="new-role">Role</label>
+                <select id="new-role"><option value="member">member</option><option value="admin">admin</option></select>
+                <div class="admin-row">
+                    <button class="button" type="submit">Create</button>
+                    <button class="button button-quiet" type="button" id="cancel-new-btn">Cancel</button>
+                </div>
+            </form>
+            <div class="admin-table-wrap">
+                <table class="admin-table">
+                    <thead>
+                        <tr><th>Login</th><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody id="users-body"></tbody>
+                </table>
+            </div>
+        </section>
+        <p class="admin-status" id="panel-status" role="status"></p>
+    </main>
+
+    <script src="/js/site.js"></script>
+    <script src="/js/admin.js"></script>
+</body>
+</html>

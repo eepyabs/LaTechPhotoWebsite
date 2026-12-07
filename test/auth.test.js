@@ -1,0 +1,197 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// Full-cost scrypt would make the suite crawl; the stored format carries its
+// own cost, so cheap N only speeds hashing without changing behavior.
+const fastScrypt = { N: 1 << 10, r: 8, p: 1, keylen: 32, maxmem: 64 * 1024 * 1024 };
+const pw = 'correct horse battery staple';
+
+function makeAuth(t, options = {}) {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-test-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const open = opts => require('../auth-store').openAuth({ dataDir, scrypt: fastScrypt, ...opts });
+    const auth = open(options);
+    t.after(() => auth.close());
+    return { auth, open, dataDir };
+}
+
+test('logins and passwords are validated before anything is stored', t => {
+    const { auth } = makeAuth(t);
+    const user = auth.createUser({ login: '  CasOn.Smith  ', password: pw });
+    assert.equal(user.login, 'cason.smith');
+    assert.equal(user.role, 'member');
+    assert.equal(user.status, 'active');
+    assert.throws(() => auth.createUser({ login: 'cason.smith', password: pw }), /Login already exists/);
+    assert.throws(() => auth.createUser({ login: 'a!', password: pw }), /3 to 32 characters/);
+    assert.throws(() => auth.createUser({ login: 'dave', password: 'shortie' }), /10 to 256 characters/);
+    assert.throws(() => auth.createUser({ login: 'dave', password: pw, role: 'owner' }), /Role must be/);
+});
+
+test('authenticate accepts the right password, hides unknown accounts, throttles the fifth failure', t => {
+    const { auth } = makeAuth(t);
+    auth.createUser({ login: 'admin', password: pw, role: 'admin' });
+    assert.equal(auth.authenticate({ login: 'ADMIN', password: pw, ip: '1.2.3.4' }).ok, true);
+    assert.equal(auth.authenticate({ login: 'admin', password: 'wrong password', ip: '1.2.3.4' }).reason, 'bad_login');
+    assert.equal(auth.authenticate({ login: 'ghost', password: pw, ip: '5.6.7.8' }).reason, 'bad_login');
+    for (let i = 0; i < 4; i++) assert.equal(auth.authenticate({ login: 'admin', password: 'wrong password', ip: '1.2.3.4' }).reason, 'bad_login');
+    const throttled = auth.authenticate({ login: 'admin', password: pw, ip: '1.2.3.4' });
+    assert.equal(throttled.reason, 'throttled');
+    assert.ok(throttled.retryAfterMs > 0 && throttled.retryAfterMs <= 15 * 60 * 1000);
+    assert.equal(auth.authenticate({ login: 'admin', password: pw, ip: '9.9.9.9' }).ok, true, 'throttle follows login+ip, not the account');
+});
+
+test('sessions authenticate, slide, and die on logout, disable, password reset, and delete', t => {
+    const { auth } = makeAuth(t);
+    const admin = auth.createUser({ login: 'admin', password: pw, role: 'admin' });
+    auth.createUser({ login: 'backup', password: pw, role: 'admin' });
+    const member = auth.createUser({ login: 'member', password: pw });
+    let token = auth.createSession(admin.id);
+    assert.equal(auth.validateSession(token).user.login, 'admin');
+    assert.equal(auth.validateSession(token + 'x'), null);
+    auth.destroySession(token);
+    assert.equal(auth.validateSession(token), null);
+    token = auth.createSession(admin.id);
+    auth.setStatus(admin.id, 'disabled', member.id);
+    assert.equal(auth.validateSession(token), null, 'disabling must kill live sessions');
+    assert.equal(auth.authenticate({ login: 'admin', password: pw, ip: 'x' }).reason, 'disabled');
+    auth.setStatus(admin.id, 'active');
+    token = auth.createSession(admin.id);
+    auth.setPassword(admin.id, pw + '2');
+    assert.equal(auth.validateSession(token), null, 'password changes must kill live sessions');
+    token = auth.createSession(member.id);
+    auth.deleteUser(member.id, admin.id);
+    assert.equal(auth.validateSession(token), null, 'deletion must cascade sessions');
+});
+
+test('cost upgrades apply silently on next successful login', t => {
+    const { open, dataDir } = makeAuth(t);
+    const old = open();
+    old.createUser({ login: 'admin', password: pw, role: 'admin' });
+    old.close();
+    const next = open({ scrypt: { ...fastScrypt, N: 1 << 11 } });
+    t.after(() => next.close());
+    assert.equal(next.authenticate({ login: 'admin', password: pw, ip: 'x' }).ok, true);
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(dataDir, 'auth.sqlite'), { readOnly: true });
+    const stored = db.prepare('SELECT password_hash FROM users WHERE login = ?').get('admin').password_hash;
+    db.close();
+    assert.match(stored, /^scrypt\$2048\$/, 'stored hash must be rewritten at the new cost');
+});
+
+test('admin lockout guards: last admin stays in charge, nobody edits themselves away', t => {
+    const { auth } = makeAuth(t);
+    const solo = auth.createUser({ login: 'solo', password: pw, role: 'admin' });
+    assert.throws(() => auth.setRole(solo.id, 'member', solo.id), /last active admin/);
+    assert.throws(() => auth.setStatus(solo.id, 'disabled', 'other'), /last active admin/);
+    assert.throws(() => auth.deleteUser(solo.id, 'other'), /last active admin/);
+    const second = auth.createUser({ login: 'second', password: pw, role: 'admin' });
+    assert.doesNotThrow(() => auth.setStatus(solo.id, 'disabled', second.id));
+    assert.throws(() => auth.setStatus(second.id, 'retired', 'n/a'), /Status must be/);
+    auth.setStatus(solo.id, 'active', second.id);
+    assert.throws(() => auth.deleteUser(second.id, second.id), /your own account/);
+    assert.doesNotThrow(() => auth.setRole(second.id, 'member', second.id));
+    assert.equal(auth.listUsers().find(u => u.login === 'second').role, 'member');
+});
+
+async function makeServer(t) {
+    const { auth } = makeAuth(t);
+    const galleryStub = { list: () => [], hasAsset: () => false, imagesDir: t.dir ?? os.tmpdir() };
+    const server = require('../index').createApp(galleryStub, auth).listen(0, '127.0.0.1');
+    await require('node:events').once(server, 'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const cookies = new Map();
+    async function call(url, opts = {}) {
+        const headers = { 'x-requested-with': 'fetch', ...opts.headers };
+        if (opts.body !== undefined || opts.raw !== undefined) headers['content-type'] = 'application/json';
+        const body = opts.raw !== undefined ? opts.raw : opts.body === undefined ? undefined : JSON.stringify(opts.body);
+        const cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+        if (cookie) headers.cookie = cookie;
+        const response = await fetch(base + url, { method: opts.method, headers, body });
+        const setCookie = response.headers.getSetCookie?.() ?? [];
+        for (const entry of setCookie) {
+            const [pair] = entry.split(';');
+            const [name, value] = pair.split('=');
+            if (value === '') cookies.delete(name.trim()); else cookies.set(name.trim(), value);
+        }
+        let json = null;
+        try { json = await response.clone().json(); } catch { /* not JSON */ }
+        return { status: response.status, json };
+    }
+    return { auth, call, cookies };
+}
+
+test('the CLI bootstraps an admin over piped stdin and refuses to create a second one', t => {
+    const { execFileSync } = require('node:child_process');
+    const root = path.join(__dirname, '..');
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-cli-test-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const env = { ...process.env, GALLERY_DATA_DIR: dataDir };
+    const out = execFileSync(process.execPath, ['auth-cli.js', 'create-admin'], {
+        cwd: root, env, input: 'boss\na solid pass 123\na solid pass 123\n', encoding: 'utf8',
+    });
+    assert.match(out, /Created admin boss/);
+    const auth = require('../auth-store').openAuth({ dataDir });
+    t.after(() => auth.close());
+    assert.deepEqual(auth.listUsers().map(u => [u.login, u.role]), [['boss', 'admin']]);
+    const dup = require('node:child_process').spawnSync(process.execPath, ['auth-cli.js', 'create-admin'], {
+        cwd: root, env, input: 'second\nanother solid pass\nanother solid pass\n', encoding: 'utf8',
+    });
+    assert.equal(dup.status, 1);
+    assert.match(dup.stderr, /active admin already exists/);
+    assert.equal(auth.listUsers().length, 1);
+});
+
+test('the CLI resets a password and logs that account out', t => {
+    const { execFileSync } = require('node:child_process');
+    const root = path.join(__dirname, '..');
+    const { auth, dataDir } = makeAuth(t);
+    const admin = auth.createUser({ login: 'admin', password: pw, role: 'admin' });
+    const token = auth.createSession(admin.id);
+    execFileSync(process.execPath, ['auth-cli.js', 'reset-password', 'admin'], {
+        cwd: root, env: { ...process.env, GALLERY_DATA_DIR: dataDir },
+        input: 'brand new pass 99\nbrand new pass 99\n', encoding: 'utf8',
+    });
+    assert.equal(auth.validateSession(token), null);
+    assert.equal(auth.authenticate({ login: 'admin', password: 'brand new pass 99', ip: 'x' }).ok, true);
+});
+
+test('HTTP: locked down until login, admin-only after, sign-out revokes', async t => {
+    const { auth, call, cookies } = await makeServer(t);
+    const admin = auth.createUser({ login: 'admin', password: pw, role: 'admin' });
+    assert.deepEqual((await call('/api/auth/me')).json, { error: 'authentication_required' });
+    assert.equal((await call('/api/admin/users')).status, 401);
+    assert.equal((await call('/api/auth/login', { method: 'POST', body: { login: 'admin', password: pw }, headers: { 'x-requested-with': 'form' } })).status, 403);
+    assert.deepEqual((await call('/api/auth/login', { method: 'POST', body: { login: 'admin', password: 'nope nope nope' } })).json, { error: 'bad_login' });
+    const bad = await call('/api/auth/login', { method: 'POST', raw: '{oops' });
+    assert.deepEqual(bad.json, { error: 'invalid_json' });
+    assert.equal(bad.status, 400);
+    assert.equal((await call('/api/auth/login', { method: 'POST', body: { login: 'admin', password: pw } })).status, 200);
+    const login = await call('/api/auth/login', { method: 'POST', body: { login: 'admin', password: pw } });
+    assert.equal(login.status, 200);
+    assert.equal(login.json.user.login, 'admin');
+    assert.ok(cookies.get('lp_session'), 'session cookie must be set');
+    assert.equal((await call('/api/auth/me')).json.user.id, admin.id);
+    const created = await call('/api/admin/users', { method: 'POST', body: { login: 'member', password: pw, role: 'member' } });
+    assert.equal(created.status, 201);
+    assert.equal((await call('/api/admin/users')).json.users.length, 2);
+    assert.equal((await call(`/api/admin/users/${created.json.id}`, { method: 'PATCH', body: { status: 'disabled' } })).json.status, 'disabled');
+    assert.equal((await call('/api/admin/users/999', { method: 'PATCH', body: { status: 'active' } })).status, 404);
+    assert.equal((await call('/api/nope')).status, 404);
+    await call('/api/auth/logout', { method: 'POST' });
+    assert.equal((await call('/api/auth/me')).status, 401);
+    assert.equal(cookies.has('lp_session'), false);
+});
+
+test('HTTP: a member session can reach /api/auth/me but not the admin API', async t => {
+    const { auth, call } = await makeServer(t);
+    auth.createUser({ login: 'admin', password: pw, role: 'admin' });
+    auth.createUser({ login: 'member', password: pw });
+    assert.equal((await call('/api/auth/login', { method: 'POST', body: { login: 'member', password: pw } })).status, 200);
+    assert.equal((await call('/api/auth/me')).json.user.login, 'member');
+    assert.deepEqual((await call('/api/admin/users')).json, { error: 'admin_required' });
+    assert.equal((await call('/api/admin/users', { method: 'POST', body: { login: 'x', password: pw } })).status, 403);
+});
