@@ -17,7 +17,7 @@ The website and Discord bot share `gallery.sqlite` and an `images/` directory on
 
 ## Website submissions
 
-Signed-in members and admins can open **Account → Submissions** to send one JPG, PNG, or WebP at a time (up to 8 MB), with a title and photographer credit. The website records the signed-in username as the submitter and adds the photo to the same private queue as Discord uploads. Each account can have up to 10 website uploads awaiting review. Submitting does not publish anything; use **Admin → Photo audit** or Discord’s `/audit` to review it.
+Signed-in members and admins can open **Account → Submissions** to send one JPG, PNG, or WebP at a time (up to 32 MB), with a title and photographer credit. The website uses ImageMagick to reduce files larger than 4 MB to WebP before saving them, starting at a 3,200 px long edge and lowering the size if needed to stay under 4 MB. Files already under the target keep their original bytes. Discord’s upload limit is unchanged. If there is a reverse proxy, allow a request body of at least 33 MB on this route to accommodate multipart overhead. The website records the signed-in username as the submitter and adds the photo to the same private queue as Discord uploads. Each account can have up to 10 website uploads awaiting review. Submitting does not publish anything; use **Admin → Photo audit** or Discord’s `/audit` to review it.
 
 ## Publishing
 

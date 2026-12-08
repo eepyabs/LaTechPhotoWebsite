@@ -111,13 +111,13 @@ document.addEventListener('DOMContentLoaded', () => {
         event.preventDefault();
         if (!currentUserId || photoSubmit.disabled) return;
         const file = photoForm.elements.photo.files[0];
-        if (file?.size > 8 * 1024 * 1024) {
-            photoMessage('Choose a photo no larger than 8 MB.', true);
+        if (file?.size > 32 * 1024 * 1024) {
+            photoMessage('Choose a photo no larger than 32 MB.', true);
             return;
         }
         const version = accountVersion;
         photoSubmit.disabled = true;
-        photoMessage('Uploading photo…');
+        photoMessage('Uploading photo. Larger files take a moment to process…');
         try {
             const response = await fetch(photoForm.action, {
                 method: 'POST', headers: { 'x-requested-with': 'fetch' }, body: new FormData(photoForm),

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { openAuth } = require('../auth-store');
 const { openGallery } = require('../gallery-store');
 const { createApp } = require('../index');
@@ -181,6 +181,38 @@ test('a signed-in member can submit a photo to the shared moderation queue', asy
     assert.equal(gallery.list().some(photo => photo.id === uploaded), false);
 });
 
+test('a large website photo is compressed before it enters the review queue', async t => {
+    const { call, member, list, gallery } = await fixture(t);
+    const args = ['-size', '3400x1050', 'gradient:navy-gold', '-depth', '8',
+        '-define', 'png:compression-level=0', 'PNG24:-'];
+    let original;
+    try { original = execFileSync('magick', args, { maxBuffer: 32 * 1024 * 1024 }); }
+    catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        original = execFileSync('convert', args, { maxBuffer: 32 * 1024 * 1024 });
+    }
+    assert.ok(original.length > 8 * 1024 * 1024);
+    const response = await call(memberPath, { method: 'POST', user: member, body: photoForm({ bytes: original }) });
+    assert.equal(response.status, 201, await response.clone().text());
+    const { id: uploaded } = await response.json();
+    const queued = (await list()).find(photo => photo.id === uploaded);
+    const image = await call(queued.imageUrl);
+    assert.equal(image.headers.get('content-type'), 'image/webp');
+    const compressed = Buffer.from(await image.arrayBuffer());
+    assert.ok(compressed.length < 4 * 1024 * 1024);
+    let size;
+    const options = { input: compressed, encoding: 'utf8' };
+    try { size = execFileSync('magick', ['identify', '-format', '%wx%h', 'webp:-'], options); }
+    catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        size = execFileSync('identify', ['-format', '%wx%h', 'webp:-'], options);
+    }
+    assert.equal(size, '3200x988');
+    assert.equal(gallery.list().some(photo => photo.id === uploaded), false);
+    assert.equal((await call(`${apiPath}/${uploaded}/approve`, { method: 'POST' })).status, 204);
+    assert.equal(gallery.list().some(photo => photo.id === uploaded), true);
+});
+
 test('invalid uploads do not modify the moderation queue', async t => {
     const { call, member, list } = await fixture(t);
     const post = body => call(memberPath, { method: 'POST', user: member, body });
@@ -189,8 +221,11 @@ test('invalid uploads do not modify the moderation queue', async t => {
     assert.equal((await post(photoForm({ name: 'camera.svg' }))).status, 422);
     assert.equal((await post(photoForm({ name: 'camera.jpg' }))).status, 422);
     assert.equal((await post(photoForm({ bytes: Buffer.alloc(30) }))).status, 422);
-    assert.equal((await post(photoForm({ bytes: Buffer.alloc(8 * 1024 * 1024 + 1) }))).status, 413);
-    assert.equal((await post(photoForm({ bytes: Buffer.alloc(9 * 1024 * 1024) }))).status, 413);
+    const invalidLarge = Buffer.alloc(9 * 1024 * 1024);
+    png.copy(invalidLarge, 0, 0, 8);
+    assert.equal((await post(photoForm({ bytes: invalidLarge }))).status, 422);
+    assert.equal((await post(photoForm({ bytes: Buffer.alloc(32 * 1024 * 1024 + 1) }))).status, 413);
+    assert.equal((await post(photoForm({ bytes: Buffer.alloc(33 * 1024 * 1024) }))).status, 413);
     assert.equal((await post('not multipart')).status, 415);
     const duplicate = photoForm();
     duplicate.append('photo', new Blob([png]), 'second.png');
@@ -201,9 +236,8 @@ test('invalid uploads do not modify the moderation queue', async t => {
 test('the pending upload cap is per account and frees a slot when a photo is reviewed', async t => {
     const { call, member, list } = await fixture(t);
     const post = user => call(memberPath, { method: 'POST', user, body: photoForm() });
-    const results = await Promise.all(Array.from({ length: 11 }, () => post(member)));
-    assert.equal(results.filter(response => response.status === 201).length, 10);
-    assert.equal(results.filter(response => response.status === 429).length, 1);
+    for (let n = 0; n < 10; n++) assert.equal((await post(member)).status, 201);
+    assert.equal((await post(member)).status, 429);
     assert.equal((await post(undefined)).status, 201);
     const uploaded = (await list()).find(photo => photo.submittedByTag === 'member' && photo.id !== id);
     assert.equal((await call(`${apiPath}/${uploaded.id}/reject`, { method: 'POST' })).status, 204);

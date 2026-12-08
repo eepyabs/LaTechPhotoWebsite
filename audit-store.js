@@ -1,4 +1,6 @@
 const fs = require('node:fs');
+const { mkdtemp, writeFile, stat, readFile, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { randomBytes, randomUUID } = require('node:crypto');
@@ -49,8 +51,9 @@ function readImage(dir, entry) {
     }
 }
 
-async function convert(args) {
-    const options = { timeout: 30000, maxBuffer: 128 * 1024, killSignal: 'SIGKILL' };
+async function convert(args, { cwd, failure = 'The photo could not be converted. It is still pending.' } = {}) {
+    const options = { cwd, timeout: 30000, maxBuffer: 128 * 1024, killSignal: 'SIGKILL' };
+    if (cwd) options.env = { ...process.env, MAGICK_TEMPORARY_PATH: cwd };
     try {
         try { await execFileAsync('magick', args, options); }
         catch (error) {
@@ -59,7 +62,45 @@ async function convert(args) {
         }
     } catch (error) {
         if (error.code === 'ENOENT') throw new AuditError('ImageMagick is not installed on the server.', 503);
-        throw new AuditError('The photo could not be converted. It is still pending.', 422);
+        throw new AuditError(failure, 422);
+    }
+}
+
+function validateImage(bytes, ext) {
+    if (!Object.hasOwn(extensions, ext)) throw new AuditError('Please submit a JPG, PNG, or WebP image.', 422);
+    if (!Buffer.isBuffer(bytes) || bytes.length < 12 || !matchesImageType(bytes, extensions[ext])) {
+        throw new AuditError('Choose a JPG, PNG, or WebP photo whose contents match the file extension.', 422);
+    }
+    return extensions[ext];
+}
+
+let activeCompressions = 0;
+
+async function prepareWebsitePhoto(originalName, bytes) {
+    const ext = path.extname(originalName).toLowerCase();
+    const type = validateImage(bytes, ext);
+    const targetBytes = 4 * 1024 * 1024;
+    if (bytes.length <= targetBytes) return { bytes, imageExtension: ext };
+
+    if (activeCompressions >= 2) throw new AuditError('Photo processing is busy. Wait a moment and try again.', 503);
+    activeCompressions++;
+    let stage;
+    try {
+        stage = await mkdtemp(path.join(tmpdir(), 'club-upload-'));
+        await writeFile(path.join(stage, 'source'), bytes, { mode: 0o600 });
+        const output = path.join(stage, 'photo.webp');
+        const failure = 'Could not compress this photo. Try exporting it as a smaller JPG or WebP.';
+        for (const [edge, quality] of [[3200, 90], [2400, 84]]) {
+            await convert(['-limit', 'thread', '2', '-limit', 'memory', '128MiB', '-limit', 'map', '256MiB',
+                '-limit', 'disk', '512MiB', `${type}:source[0]`, '-auto-orient', '-resize', `${edge}x${edge}>`,
+                '-colorspace', 'sRGB', '-strip', '-quality', String(quality), 'photo.webp'], { cwd: stage, failure });
+            if ((await stat(output)).size <= targetBytes) return { bytes: await readFile(output), imageExtension: '.webp' };
+        }
+        throw new AuditError(failure, 422);
+    } finally {
+        try {
+            if (stage) await rm(stage, { recursive: true, force: true });
+        } finally { activeCompressions--; }
     }
 }
 
@@ -181,13 +222,10 @@ function openAudit({ gallery, dir = process.env.GALLERY_AUDIT_DIR || path.join(_
         });
     }
 
-    function enqueue({ title, photographer, originalName, submittedBy, submittedByTag, accountId, bytes }) {
-        const ext = path.extname(originalName || '').toLowerCase();
-        if (!Object.hasOwn(extensions, ext)) throw new AuditError('Please submit a JPG, PNG, or WebP image.', 422);
-        if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > maxBytes) {
-            throw new AuditError('Please submit a valid photo under 8MB.', 422);
-        }
-        if (!matchesImageType(bytes, extensions[ext])) throw new AuditError('Choose a JPG, PNG, or WebP photo whose contents match the file extension.', 422);
+    function enqueue({ title, photographer, originalName, imageExtension, submittedBy, submittedByTag, accountId, bytes }) {
+        const ext = imageExtension ?? path.extname(originalName || '').toLowerCase();
+        validateImage(bytes, ext);
+        if (bytes.length > maxBytes) throw new AuditError('Please submit a valid photo under 8MB.', 422);
         return locked(() => {
             const entries = list();
             if (accountId !== undefined && entries.filter(entry => entry?.accountId === accountId).length >= maxPendingPerAccount) {
@@ -212,4 +250,4 @@ function openAudit({ gallery, dir = process.env.GALLERY_AUDIT_DIR || path.join(_
     return { list, enqueue, approve, reject, image: id => readImage(dir, list().find(entry => entry?.id === id)) };
 }
 
-module.exports = { openAudit, AuditError, maxPhotoBytes: maxBytes };
+module.exports = { openAudit, AuditError, prepareWebsitePhoto };
