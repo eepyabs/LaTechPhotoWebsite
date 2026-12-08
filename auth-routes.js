@@ -2,6 +2,7 @@ const express = require('express');
 const { AuthError, SESSION_MS } = require('./auth-store');
 const eventRoutes = require('./events-routes');
 const auditRoutes = require('./audit-routes');
+const submissionRoutes = require('./submission-routes');
 
 const COOKIE = 'lp_session';
 
@@ -108,7 +109,10 @@ module.exports = function authRoutes(auth, { events, audit, secureCookies = proc
     });
 
     if (events) router.use(eventRoutes(events, { admin, csrfGuard, json }));
-    if (audit) router.use(auditRoutes(audit, { admin, csrfGuard }));
+    if (audit) {
+        router.use(auditRoutes(audit, { admin, csrfGuard }));
+        router.use(submissionRoutes(audit, { authenticated, csrfGuard }));
+    }
     router.use('/api', (req, res) => res.status(404).json({ error: 'not_found' }));
     router.use((error, req, res, next) => {
         if (error instanceof SyntaxError && 'body' in error) return res.status(400).json({ error: 'invalid_json' });

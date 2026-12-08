@@ -10,6 +10,13 @@ const execFileAsync = promisify(execFile);
 const idPattern = /^img_\d{4,}_[a-f0-9]{4,16}$/i;
 const maxBytes = 8 * 1024 * 1024;
 const extensions = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp' };
+const maxPendingPerAccount = 10;
+
+function matchesImageType(bytes, type) {
+    if (type === 'jpeg') return bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
+    if (type === 'png') return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    return type === 'webp' && bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+}
 
 class AuditError extends Error {
     constructor(message, status) {
@@ -33,10 +40,7 @@ function readImage(dir, entry) {
         const info = fs.fstatSync(fd);
         if (!info.isFile() || info.size < 12 || info.size > maxBytes) return null;
         const bytes = fs.readFileSync(fd);
-        const matches = type === 'jpeg' ? bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
-            : type === 'png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-                : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
-        return matches ? { bytes, type } : null;
+        return matchesImageType(bytes, type) ? { bytes, type } : null;
     } catch (error) {
         if (error.code === 'ENOENT' || error.code === 'ELOOP') return null;
         throw error;
@@ -177,14 +181,18 @@ function openAudit({ gallery, dir = process.env.GALLERY_AUDIT_DIR || path.join(_
         });
     }
 
-    function enqueue({ title, photographer, originalName, submittedBy, submittedByTag, bytes }) {
+    function enqueue({ title, photographer, originalName, submittedBy, submittedByTag, accountId, bytes }) {
         const ext = path.extname(originalName || '').toLowerCase();
         if (!Object.hasOwn(extensions, ext)) throw new AuditError('Please submit a JPG, PNG, or WebP image.', 422);
         if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > maxBytes) {
             throw new AuditError('Please submit a valid photo under 8MB.', 422);
         }
+        if (!matchesImageType(bytes, extensions[ext])) throw new AuditError('Choose a JPG, PNG, or WebP photo whose contents match the file extension.', 422);
         return locked(() => {
             const entries = list();
+            if (accountId !== undefined && entries.filter(entry => entry?.accountId === accountId).length >= maxPendingPerAccount) {
+                throw new AuditError('You already have 10 photos awaiting review. Try again after one is reviewed.', 429);
+            }
             const highest = [...gallery.list(), ...entries].reduce((max, photo) => {
                 const number = Number(/^img_(\d+)_/i.exec(photo?.id)?.[1]);
                 return Number.isSafeInteger(number) && number < Number.MAX_SAFE_INTEGER ? Math.max(max, number) : max;
@@ -192,7 +200,7 @@ function openAudit({ gallery, dir = process.env.GALLERY_AUDIT_DIR || path.join(_
             const id = `img_${String(highest + 1).padStart(4, '0')}_${randomBytes(6).toString('hex').toUpperCase()}`;
             const fileName = id + (ext === '.jpeg' ? '.jpg' : ext);
             const file = path.join(dir, fileName);
-            const entry = { id, fileName, title, photographer, originalName, submittedBy, submittedByTag,
+            const entry = { id, fileName, title, photographer, originalName, submittedBy, submittedByTag, accountId,
                 submittedAt: new Date().toISOString() };
             fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
             try { save([...entries, entry]); }
@@ -204,4 +212,4 @@ function openAudit({ gallery, dir = process.env.GALLERY_AUDIT_DIR || path.join(_
     return { list, enqueue, approve, reject, image: id => readImage(dir, list().find(entry => entry?.id === id)) };
 }
 
-module.exports = { openAudit, AuditError };
+module.exports = { openAudit, AuditError, maxPhotoBytes: maxBytes };

@@ -15,6 +15,10 @@ The website and Discord bot share `gallery.sqlite` and an `images/` directory on
 2. Both processes default to the same website checkout’s `picaudit/` directory. If the bot already sets `GALLERY_AUDIT_DIR`, set that same absolute path on the website, too. To move the queue, copy the whole directory while both processes are stopped. Keep `submissions.json` and the pending photo files together. Run both services as the same unprivileged user with access to that directory and ImageMagick on `PATH`.
 3. Start both services. Sign in as a website admin and open **Admin → Photo audit**. Check that the same existing submissions appear there and in Discord’s `/audit`. Review a test submission, then confirm it disappears from the pending lists in both places.
 
+## Website submissions
+
+Signed-in members and admins can open **Account → Submissions** to send one JPG, PNG, or WebP at a time (up to 8 MB), with a title and photographer credit. The website records the signed-in username as the submitter and adds the photo to the same private queue as Discord uploads. Each account can have up to 10 website uploads awaiting review. Submitting does not publish anything; use **Admin → Photo audit** or Discord’s `/audit` to review it.
+
 ## Publishing
 
 The website and bot share one moderation queue. Approving from either one stages the full JPEG and WebP preview, publishes both to the SQLite-backed gallery, then removes the pending entry. Rejecting removes the pending entry without publishing. Failed conversions leave the submission pending. Already-posted Discord review cards can remain in the channel, but their buttons cannot review the same submission a second time. Pending images are only served through the signed-in admin API, not through the public gallery.

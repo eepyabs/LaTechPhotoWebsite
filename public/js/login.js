@@ -6,6 +6,42 @@ document.addEventListener('DOMContentLoaded', () => {
     const logout = document.getElementById('account-logout');
     const submit = form.querySelector('button[type="submit"]');
     const returnToAdmin = new URLSearchParams(location.search).get('next') === 'admin';
+    const photoForm = document.getElementById('photo-submission-form');
+    const photoSubmit = photoForm.querySelector('button[type="submit"]');
+    const photoStatus = document.getElementById('submission-status');
+    const tabs = [...account.querySelectorAll('[role="tab"]')];
+    let currentUserId = null;
+    let accountVersion = 0;
+
+    function selectTab(selected) {
+        for (const tab of tabs) {
+            const active = tab === selected;
+            tab.setAttribute('aria-selected', String(active));
+            tab.tabIndex = active ? 0 : -1;
+            document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+        }
+    }
+
+    for (const [index, tab] of tabs.entries()) {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', event => {
+            const next = {
+                ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                ArrowRight: (index + 1) % tabs.length,
+                Home: 0,
+                End: tabs.length - 1,
+            }[event.key];
+            if (!Number.isInteger(next)) return;
+            event.preventDefault();
+            selectTab(tabs[next]);
+            tabs[next].focus();
+        });
+    }
+
+    function photoMessage(text, error = false) {
+        photoStatus.textContent = text;
+        photoStatus.toggleAttribute('data-error', error);
+    }
 
     function message(text, error = false) {
         status.textContent = text;
@@ -17,6 +53,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (user?.role === 'admin' && returnToAdmin) {
             location.replace('/admin.html');
             return;
+        }
+        const userId = user?.id ?? null;
+        if (currentUserId !== userId) {
+            currentUserId = userId;
+            accountVersion++;
+            photoForm.reset();
+            photoSubmit.disabled = false;
+            photoMessage('');
         }
         form.hidden = Boolean(user);
         account.hidden = !user;
@@ -60,6 +104,42 @@ document.addEventListener('DOMContentLoaded', () => {
             message('Could not sign in. Try again.', true);
         } finally {
             submit.disabled = false;
+        }
+    });
+
+    photoForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!currentUserId || photoSubmit.disabled) return;
+        const file = photoForm.elements.photo.files[0];
+        if (file?.size > 8 * 1024 * 1024) {
+            photoMessage('Choose a photo no larger than 8 MB.', true);
+            return;
+        }
+        const version = accountVersion;
+        photoSubmit.disabled = true;
+        photoMessage('Uploading photo…');
+        try {
+            const response = await fetch(photoForm.action, {
+                method: 'POST', headers: { 'x-requested-with': 'fetch' }, body: new FormData(photoForm),
+            });
+            const result = await response.json().catch(() => null);
+            if (version !== accountVersion) return;
+            if (response.status === 401) {
+                show(null);
+                message('Your session expired. Sign in and select your photo again.', true);
+                form.elements.username.focus();
+                return;
+            }
+            if (response.status !== 201 || !result?.id) {
+                photoMessage(result?.error || 'Could not submit the photo. Try again.', true);
+                return;
+            }
+            photoForm.reset();
+            photoMessage('Photo submitted for review.');
+        } catch {
+            if (version === accountVersion) photoMessage('Could not submit the photo. Check your connection and try again.', true);
+        } finally {
+            if (version === accountVersion) photoSubmit.disabled = false;
         }
     });
 

@@ -41,9 +41,9 @@ async function fixture(t) {
     const session = role => auth.createSession(auth.createUser({ login: role, password: 'test fixture password', role }).id);
     const admin = session('admin');
     const member = session('member');
-    function call(url, { method = 'GET', user = admin, csrf = true } = {}) {
+    function call(url, { method = 'GET', user = admin, csrf = true, body } = {}) {
         return fetch(`http://127.0.0.1:${server.address().port}${url}`, {
-            method,
+            method, body,
             headers: { ...(user && { cookie: `lp_session=${user}` }), ...(csrf && { 'x-requested-with': 'fetch' }) },
         });
     }
@@ -149,4 +149,63 @@ test('competing approval and rejection can only resolve a submission once', asyn
     assert.deepEqual([approval.status, rejection.status].sort(), [204, 409]);
     assert.equal(gallery.list().some(photo => photo.id === id), approval.status === 204);
     assert.deepEqual(await list(), []);
+});
+
+function photoForm({ title = 'Café at dusk', photographer = 'Club photographer', bytes = png, name = 'camera.png' } = {}) {
+    const form = new FormData();
+    form.append('title', title);
+    form.append('photographer', photographer);
+    form.append('photo', new Blob([bytes]), name);
+    return form;
+}
+
+const memberPath = '/api/account/submissions';
+
+test('a signed-in member can submit a photo to the shared moderation queue', async t => {
+    const { call, member, list, gallery } = await fixture(t);
+    const post = options => call(memberPath, { method: 'POST', user: member, body: photoForm(), ...options });
+    assert.equal((await post({ user: null })).status, 401);
+    assert.equal((await post({ csrf: false })).status, 403);
+    const form = photoForm();
+    form.append('submittedByTag', 'admin'); // Queue attribution must come from the session.
+    const response = await post({ body: form });
+    assert.equal(response.status, 201, await response.clone().text());
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const { id: uploaded } = await response.json();
+    const queued = (await list()).find(photo => photo.id === uploaded);
+    assert.equal(queued.title, 'Café at dusk');
+    assert.equal(queued.photographer, 'Club photographer');
+    assert.equal(queued.submittedByTag, 'member');
+    assert.equal((await call(queued.imageUrl, { user: member })).status, 403);
+    assert.deepEqual(Buffer.from(await (await call(queued.imageUrl)).arrayBuffer()), png);
+    assert.equal(gallery.list().some(photo => photo.id === uploaded), false);
+});
+
+test('invalid uploads do not modify the moderation queue', async t => {
+    const { call, member, list } = await fixture(t);
+    const post = body => call(memberPath, { method: 'POST', user: member, body });
+    assert.equal((await post(photoForm({ title: '  ' }))).status, 400);
+    assert.equal((await post(photoForm({ photographer: 'x'.repeat(81) }))).status, 400);
+    assert.equal((await post(photoForm({ name: 'camera.svg' }))).status, 422);
+    assert.equal((await post(photoForm({ name: 'camera.jpg' }))).status, 422);
+    assert.equal((await post(photoForm({ bytes: Buffer.alloc(30) }))).status, 422);
+    assert.equal((await post(photoForm({ bytes: Buffer.alloc(8 * 1024 * 1024 + 1) }))).status, 413);
+    assert.equal((await post(photoForm({ bytes: Buffer.alloc(9 * 1024 * 1024) }))).status, 413);
+    assert.equal((await post('not multipart')).status, 415);
+    const duplicate = photoForm();
+    duplicate.append('photo', new Blob([png]), 'second.png');
+    assert.equal((await post(duplicate)).status, 400);
+    assert.deepEqual((await list()).map(photo => photo.id), [id]);
+});
+
+test('the pending upload cap is per account and frees a slot when a photo is reviewed', async t => {
+    const { call, member, list } = await fixture(t);
+    const post = user => call(memberPath, { method: 'POST', user, body: photoForm() });
+    const results = await Promise.all(Array.from({ length: 11 }, () => post(member)));
+    assert.equal(results.filter(response => response.status === 201).length, 10);
+    assert.equal(results.filter(response => response.status === 429).length, 1);
+    assert.equal((await post(undefined)).status, 201);
+    const uploaded = (await list()).find(photo => photo.submittedByTag === 'member' && photo.id !== id);
+    assert.equal((await call(`${apiPath}/${uploaded.id}/reject`, { method: 'POST' })).status, 204);
+    assert.equal((await post(member)).status, 201);
 });
