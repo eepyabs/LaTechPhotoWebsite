@@ -20,9 +20,16 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
         CREATE INDEX IF NOT EXISTS signup_attempts_client ON signup_attempts(client, at);
         CREATE INDEX IF NOT EXISTS signup_attempts_age ON signup_attempts(at);
     `);
+    // Existing requests predate this field. Leave them intact and mark the ID as missing.
+    transaction(() => {
+        if (!db.prepare('PRAGMA table_info(signup_requests)').all().some(column => column.name === 'student_id')) {
+            db.exec(`ALTER TABLE signup_requests ADD COLUMN student_id TEXT
+                CHECK (student_id IS NULL OR (length(student_id) = 8 AND student_id NOT GLOB '*[^0-9]*'))`);
+        }
+    });
     const fields = 'id, name, email, login, status, createdAt, reviewedAt, reviewedBy';
     const q = {
-        pending: db.prepare(`SELECT id, name, email, login, status, createdAt FROM signup_requests
+        pending: db.prepare(`SELECT id, name, email, login, status, createdAt, student_id AS studentId FROM signup_requests
             WHERE status = 'pending' ORDER BY id`),
         recent: db.prepare(`SELECT ${fields} FROM signup_requests WHERE status != 'pending'
             ORDER BY reviewedAt DESC, id DESC LIMIT 50`),
@@ -31,12 +38,12 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
         login: db.prepare(`SELECT 1 FROM users WHERE login = ? UNION ALL
             SELECT 1 FROM signup_requests WHERE login = ? AND status = 'pending' LIMIT 1`),
         user: db.prepare('SELECT 1 FROM users WHERE login = ?'),
-        submit: db.prepare(`INSERT INTO signup_requests (name, email, login, password_hash, status, createdAt)
-            VALUES (?, ?, ?, ?, 'pending', ?)`),
+        submit: db.prepare(`INSERT INTO signup_requests (name, email, login, password_hash, student_id, status, createdAt)
+            VALUES (?, ?, ?, ?, ?, 'pending', ?)`),
         approve: db.prepare(`INSERT INTO users (login, password_hash, role, status, createdAt)
             SELECT login, password_hash, 'member', 'active', ? FROM signup_requests WHERE id = ?`),
         review: db.prepare(`UPDATE signup_requests SET status = ?, reviewedAt = ?, reviewedBy = ?,
-            user_id = ?, password_hash = NULL WHERE id = ?`),
+            user_id = ?, password_hash = NULL, student_id = NULL WHERE id = ?`),
         pruneAttempts: db.prepare('DELETE FROM signup_attempts WHERE at <= ?'),
         attempts: db.prepare('SELECT COUNT(*) AS n, MIN(at) AS firstAt FROM signup_attempts WHERE client = ?'),
         recordAttempt: db.prepare('INSERT INTO signup_attempts (client, at) VALUES (?, ?)'),
@@ -67,7 +74,7 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
                 return 0;
             });
         },
-        submit({ name, email, login, password }) {
+        submit({ name, email, login, password, studentId }) {
             name = typeof name === 'string' ? name.trim() : '';
             if (!name || name.length > 100 || /[\p{Cc}\p{Cf}]/u.test(name)) {
                 throw new AuthError('Enter a name between 1 and 100 characters.', 400);
@@ -76,13 +83,16 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
             if (!/^(?=.{1,64}@)[a-z0-9_%-]+(?:\.[a-z0-9_%-]+)*@latech\.edu$/.test(email)) {
                 throw new AuthError('Enter your Louisiana Tech email address ending in @latech.edu.', 400);
             }
+            if (typeof studentId !== 'string' || studentId.length !== 8 || /[^0-9]/.test(studentId)) {
+                throw new AuthError('Enter your Louisiana Tech student ID as exactly 8 digits.', 400);
+            }
             login = normalizeLogin(login);
             password = checkPassword(password);
             return transaction(() => {
                 // Return the same result for a duplicate email without replacing its request.
                 if (q.email.get(email)) return;
                 if (q.login.get(login, login)) throw new AuthError('This username is unavailable. Choose another one.', 409);
-                q.submit.run(name, email, login, hashPassword(password), new Date().toISOString());
+                q.submit.run(name, email, login, hashPassword(password), studentId, new Date().toISOString());
             });
         },
         list: () => ({ pending: q.pending.all(), recent: q.recent.all() }),

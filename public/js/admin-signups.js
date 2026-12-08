@@ -36,6 +36,9 @@ window.createAdminSignupsView = ({ api, setStatus, onAccessError, onApproved }) 
                 item.append(decision);
                 return item;
             }
+            const studentId = document.createElement('p');
+            studentId.textContent = `Student ID: ${request.studentId ?? 'Not provided (older request)'}`;
+            item.append(studentId);
             const actions = document.createElement('div');
             actions.className = 'admin-actions';
             for (const [decision, label] of [['approve', 'Approve'], ['decline', 'Decline']]) {

@@ -217,7 +217,7 @@ test('HTTP: a signup creates only a pending request until an admin approves it',
     const { auth, call, cookies } = await makeServer(t);
     auth.createUser({ login: 'reviewer', password: pw, role: 'admin' });
     const login = (name, password = pw) => call('/api/auth/login', { method: 'POST', body: { login: name, password } });
-    const request = { name: 'New Student', email: ' New.StUdent@LATECH.EDU ', login: 'NewStudent', password: pw, role: 'admin' };
+    const request = { name: 'New Student', email: ' New.StUdent@LATECH.EDU ', login: 'NewStudent', password: pw, role: 'admin', studentId: '01234567' };
     const submitted = await call('/api/auth/signup', { method: 'POST', body: request });
     assert.equal(submitted.status, 202);
     assert.deepEqual(submitted.json, { status: 'pending' });
@@ -230,23 +230,70 @@ test('HTTP: a signup creates only a pending request until an admin approves it',
     const list = await call('/api/admin/signups');
     assert.equal(list.headers.get('cache-control'), 'no-store');
     const [pending] = list.json.pending;
-    assert.deepEqual(Object.keys(pending).sort(), ['createdAt', 'email', 'id', 'login', 'name', 'status']);
+    assert.deepEqual(Object.keys(pending).sort(), ['createdAt', 'email', 'id', 'login', 'name', 'status', 'studentId']);
+    assert.equal(pending.studentId, '01234567');
     assert.equal(pending.email, 'new.student@latech.edu');
     assert.equal(pending.name, 'New Student');
     const decision = body => call(`/api/admin/signups/${pending.id}`, { method: 'PATCH', body });
-    assert.equal((await decision({ decision: 'approve', role: 'admin' })).status, 200);
+    const accepted = await decision({ decision: 'approve', role: 'admin' });
+    assert.equal(accepted.status, 200);
+    assert.equal(Object.hasOwn(accepted.json, 'studentId'), false);
     assert.equal((await decision({ decision: 'decline' })).status, 409);
     const updated = (await call('/api/admin/signups')).json;
     assert.deepEqual(updated.pending, []);
     assert.equal(updated.recent[0].reviewedBy, 'reviewer');
     assert.equal(updated.recent[0].status, 'approved');
+    assert.equal(Object.hasOwn(updated.recent[0], 'studentId'), false);
     assert.ok(updated.recent[0].reviewedAt);
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(auth.dataDir, 'auth.sqlite'), { readOnly: true });
+    try {
+        assert.equal(db.prepare('SELECT student_id FROM signup_requests WHERE id = ?').get(pending.id).student_id, null);
+    } finally { db.close(); }
     await call('/api/auth/logout', { method: 'POST' });
     const approved = await login('newstudent');
     assert.equal(approved.status, 200);
     assert.equal(approved.json.user.role, 'member');
     assert.equal((await call('/api/admin/signups')).status, 403);
     assert.equal((await decision({ decision: 'approve' })).status, 403);
+});
+
+test('HTTP: new signup requests require exactly eight ASCII digits for student ID', async t => {
+    const { call, auth } = await makeServer(t);
+    const body = { name: 'New Applicant', email: 'applicant@latech.edu', login: 'applicant', password: pw };
+    for (const studentId of [undefined, null, 12345678, '1234567', '123456789', '1234-678', '１２３４５６７８', '12345678\n']) {
+        const result = await call('/api/auth/signup', { method: 'POST', body: { ...body, studentId } });
+        assert.equal(result.status, 400, `student ID: ${JSON.stringify(studentId)}`);
+        assert.match(result.json.error, /student ID.*8 digits/i);
+    }
+    assert.deepEqual(auth.signups.list().pending, []);
+});
+
+test('opening a pre-student-ID database preserves existing signup requests and accounts', t => {
+    const { DatabaseSync } = require('node:sqlite');
+    const { openAuth, hashPassword } = require('../auth-store');
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auth-legacy-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const open = () => openAuth({ dataDir, scrypt: fastScrypt });
+    const old = new DatabaseSync(path.join(dataDir, 'auth.sqlite'));
+    old.exec(`CREATE TABLE signup_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT NOT NULL, login TEXT NOT NULL,
+        password_hash TEXT, status TEXT NOT NULL, createdAt TEXT NOT NULL, reviewedAt TEXT, reviewedBy TEXT,
+        user_id INTEGER REFERENCES users(id) ON DELETE SET NULL
+    ) STRICT;`);
+    old.exec('PRAGMA foreign_keys=OFF');
+    old.prepare(`INSERT INTO signup_requests (name, email, login, password_hash, status, createdAt)
+        VALUES ('Legacy Student', 'legacy@latech.edu', 'legacy', ?, 'pending', '2026-01-01')`).run(hashPassword(pw, fastScrypt));
+    old.close();
+    const auth = open();
+    t.after(() => auth.close());
+    const [legacy] = auth.signups.list().pending;
+    assert.equal(legacy.studentId, null);
+    assert.equal(auth.signups.review(legacy.id, 'approve', 'reviewer').status, 'approved');
+    const reopened = open();
+    t.after(() => reopened.close());
+    assert.equal(reopened.getUserByLogin('legacy').role, 'member');
+    assert.equal(reopened.signups.list().recent[0].status, 'approved');
 });
 
 test('HTTP: signup UI and API require HTTPS unless explicitly enabled for local testing', async t => {
@@ -261,7 +308,7 @@ test('HTTP: signup works behind a trusted HTTPS reverse proxy and uses the clien
     const { call, open } = await makeServer(t, { allowInsecureSignup: false, trustProxy: 1 });
     const headers = { 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.42' };
     assert.equal((await call('/signup.html', { headers })).status, 200);
-    const body = { name: 'Proxy Test', email: 'proxy-test@latech.edu', login: 'proxy-test', password: pw };
+    const body = { name: 'Proxy Test', email: 'proxy-test@latech.edu', login: 'proxy-test', password: pw, studentId: '01234567' };
     assert.equal((await call('/api/auth/signup', { method: 'POST', headers, body })).status, 202);
     const reopened = open();
     t.after(() => reopened.close());
@@ -274,7 +321,7 @@ test('HTTP: local Cloudflare Tunnel supplies HTTPS and the signup rate-limit add
     const { call, open } = await makeServer(t, { allowInsecureSignup: false });
     const headers = { 'x-forwarded-proto': 'https', 'cf-connecting-ip': '192.0.2.47' };
     assert.equal((await call('/signup.html', { headers })).status, 200);
-    const body = { name: 'Tunnel Test', email: 'tunnel-test@latech.edu', login: 'tunnel-test', password: pw };
+    const body = { name: 'Tunnel Test', email: 'tunnel-test@latech.edu', login: 'tunnel-test', password: pw, studentId: '01234567' };
     assert.equal((await call('/api/auth/signup', { method: 'POST', headers, body })).status, 202);
     const plain = { ...headers, 'x-forwarded-proto': 'http' };
     assert.equal((await call('/signup.html', { headers: plain })).status, 302);
@@ -318,10 +365,10 @@ test('HTTP: signup attempts are limited per IP even across different or invalid 
     assert.equal(reopened.signups.takeAttempt('127.0.0.2'), 0);
 });
 
-test('HTTP: decline creates no account and discards its password hash', async t => {
+test('HTTP: decline creates no account and clears the password hash and student ID', async t => {
     const { auth, call, dataDir } = await makeServer(t);
     const reviewer = auth.createUser({ login: 'reviewer', password: pw, role: 'admin' });
-    const request = { name: 'A Student', email: 'student@latech.edu', login: 'student', password: pw };
+    const request = { name: 'A Student', email: 'student@latech.edu', login: 'student', password: pw, studentId: '01234567' };
     const submit = (body, headers) => call('/api/auth/signup', { method: 'POST', body, headers });
     assert.equal((await submit(request, { 'x-requested-with': 'form' })).status, 403);
     for (const email of ['student@latech.edu.example.com', 'student+other@latech.edu', 'student@@latech.edu']) {
@@ -343,7 +390,9 @@ test('HTTP: decline creates no account and discards its password hash', async t 
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(path.join(dataDir, 'auth.sqlite'), { readOnly: true });
     t.after(() => db.close());
-    assert.equal(db.prepare('SELECT password_hash FROM signup_requests WHERE id = ?').get(pending.id).password_hash, null);
+    const declined = db.prepare('SELECT password_hash, student_id FROM signup_requests WHERE id = ?').get(pending.id);
+    assert.equal(declined.password_hash, null);
+    assert.equal(declined.student_id, null);
     assert.equal((await submit(request)).status, 202, 'a declined applicant may reapply');
     assert.equal(auth.signups.list().pending.length, 1);
 });

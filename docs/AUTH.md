@@ -37,9 +37,10 @@ Passwords are prompted, never argv/env, so they never enter shell history, `ps`,
 
 ## Signup requests
 
-- On the login page, **Request an account** asks for a name, `@latech.edu` address, username, and a new password for the club website. The domain is checked, but inbox ownership and student status are **not** verified. No emails are sent.
+- On the login page, **Request an account** asks for a name, `@latech.edu` address, an 8-digit Louisiana Tech student ID, username, and a new password for the club website. The site checks the email domain and ID format, but does **not** verify inbox ownership, the ID, or student status. No emails are sent.
+- Only admins reviewing pending requests can see the student ID in the app. The ID is cleared from the request when approved or declined, never copied to the member account, and not shown in decision history. Existing requests may show “Not provided (older request).”
 - Open **Admin → Signup Requests** to review pending requests. Confirm the applicant outside the site before approving, and tell them the decision through your normal club channel. Approval creates an active member account with their chosen username and password; decline creates no account. Recent decisions show the reviewing admin and time.
-- Requests and the rate limit live in `auth.sqlite`. One pending request or linked account per normalized email. There are 20 submissions per IP in a rolling hour, counting invalid and duplicate submissions. Only a password hash is stored, and it is removed from the request after either decision.
+- Requests and the rate limit live in `auth.sqlite`. One pending request or linked account per normalized email. There are 20 submissions per IP in a rolling hour, counting invalid and duplicate submissions. Passwords are stored only as hashes, and the hash is removed from the request after either decision.
 - Public signup strictly requires HTTPS. For Cloudflare Tunnel forwarding to Node over loopback, signup reads `X-Forwarded-Proto` and the validated `CF-Connecting-IP` from that local connection without enabling global proxy trust. Other reverse proxies still need explicit, safe proxy configuration. Verify the public signup page over HTTPS and confirm that plain HTTP redirects before entering credentials.
 
 ## Endpoints
