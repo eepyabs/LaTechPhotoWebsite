@@ -29,13 +29,13 @@
     <main class="section admin-main account-main">
         <h1>Request an account</h1>
         <form class="admin-card" id="signup-form" method="post" action="/api/auth/signup" hidden>
+            <p class="signup-help">The club uses student IDs to update its roster with Louisiana Tech.</p>
             <label for="signup-name">Name</label>
             <input id="signup-name" name="name" autocomplete="name" maxlength="100" required>
             <label for="signup-email">Louisiana Tech email</label>
             <input id="signup-email" name="email" type="email" autocomplete="email" maxlength="75" placeholder="you@latech.edu" required>
             <label for="signup-student-id">Louisiana Tech student ID (8 digits)</label>
-            <input id="signup-student-id" name="studentId" inputmode="numeric" pattern="[0-9]{8}" minlength="8" maxlength="8" aria-describedby="signup-student-id-help" required>
-            <p class="signup-help" id="signup-student-id-help">Your student ID is used by club admins to review your request and isn’t kept on your account.</p>
+            <input id="signup-student-id" name="studentId" inputmode="numeric" pattern="[0-9]{8}" minlength="8" maxlength="8" required>
             <label for="signup-login">Username (3–32 characters)</label>
             <input id="signup-login" name="login" autocomplete="username" autocapitalize="none" minlength="3" maxlength="32" aria-describedby="signup-login-help" required>
             <p class="signup-help" id="signup-login-help">Use letters, numbers, periods, hyphens, or underscores.</p>

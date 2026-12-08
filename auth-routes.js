@@ -89,24 +89,33 @@ module.exports = function authRoutes(auth, { events, audit, officers, allowInsec
     const mutate = [numericId, ...admin, json, csrfGuard];
     const noStore = (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
 
+    function requireSignupHttps(req, res, next) {
+        const connection = signupConnection(req);
+        if (!connection.secure && !allowInsecureSignup) return res.status(403).json({ error: 'https_required' });
+        req.signupIp = connection.ip;
+        next();
+    }
+
     function limitSignup(req, res, next) {
-        const { secure, ip } = signupConnection(req);
-        if (!secure && !allowInsecureSignup) return res.status(403).json({ error: 'https_required' });
         try {
-            const retryMs = auth.signups.takeAttempt(ip);
+            const retryMs = auth.signups.takeAttempt(req.signupIp);
             if (!retryMs) return next();
             res.set('Retry-After', String(Math.ceil(retryMs / 1000)));
             res.status(429).json({ error: 'too_many_attempts' });
         } catch (error) { sendError(res, error); }
     }
 
-    router.post('/api/auth/signup', noStore, csrfGuard, limitSignup, json, (req, res) => {
+    router.post('/api/auth/signup', noStore, csrfGuard, requireSignupHttps, limitSignup, json, (req, res) => {
         try { auth.signups.submit(req.body ?? {}); res.status(202).json({ status: 'pending' }); }
         catch (error) { sendError(res, error); }
     });
 
-    router.get('/api/admin/signups', noStore, admin, (req, res) => res.json(auth.signups.list()));
-    router.patch('/api/admin/signups/:id', noStore, mutate, (req, res) => {
+    router.get('/api/admin/signups', noStore, requireSignupHttps, admin, (req, res) => res.json(auth.signups.list()));
+    router.delete('/api/admin/signups/:id/student-id', noStore, requireSignupHttps, mutate, (req, res) => {
+        try { auth.signups.clearStudentId(Number(req.params.id)); res.sendStatus(204); }
+        catch (error) { sendError(res, error); }
+    });
+    router.patch('/api/admin/signups/:id', noStore, requireSignupHttps, mutate, (req, res) => {
         try { res.json(auth.signups.review(Number(req.params.id), req.body?.decision, req.user.login)); }
         catch (error) { sendError(res, error); }
     });

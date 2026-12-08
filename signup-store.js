@@ -33,6 +33,10 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
             WHERE status = 'pending' ORDER BY id`),
         recent: db.prepare(`SELECT ${fields} FROM signup_requests WHERE status != 'pending'
             ORDER BY reviewedAt DESC, id DESC LIMIT 50`),
+        roster: db.prepare(`SELECT id, name, email, student_id AS studentId FROM signup_requests
+            WHERE status = 'approved' AND student_id IS NOT NULL ORDER BY id`),
+        clearStudentId: db.prepare(`UPDATE signup_requests SET student_id = NULL
+            WHERE id = ? AND status = 'approved' AND student_id IS NOT NULL`),
         get: db.prepare(`SELECT ${fields} FROM signup_requests WHERE id = ?`),
         email: db.prepare(`SELECT 1 FROM signup_requests WHERE email = ? AND (status = 'pending' OR user_id IS NOT NULL)`),
         login: db.prepare(`SELECT 1 FROM users WHERE login = ? UNION ALL
@@ -43,7 +47,8 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
         approve: db.prepare(`INSERT INTO users (login, password_hash, role, status, createdAt)
             SELECT login, password_hash, 'member', 'active', ? FROM signup_requests WHERE id = ?`),
         review: db.prepare(`UPDATE signup_requests SET status = ?, reviewedAt = ?, reviewedBy = ?,
-            user_id = ?, password_hash = NULL, student_id = NULL WHERE id = ?`),
+            user_id = ?, password_hash = NULL,
+            student_id = CASE WHEN ? = 'approved' THEN student_id ELSE NULL END WHERE id = ?`),
         pruneAttempts: db.prepare('DELETE FROM signup_attempts WHERE at <= ?'),
         attempts: db.prepare('SELECT COUNT(*) AS n, MIN(at) AS firstAt FROM signup_attempts WHERE client = ?'),
         recordAttempt: db.prepare('INSERT INTO signup_attempts (client, at) VALUES (?, ?)'),
@@ -95,7 +100,10 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
                 q.submit.run(name, email, login, hashPassword(password), studentId, new Date().toISOString());
             });
         },
-        list: () => ({ pending: q.pending.all(), recent: q.recent.all() }),
+        list: () => ({ pending: q.pending.all(), recent: q.recent.all(), roster: q.roster.all() }),
+        clearStudentId(id) {
+            if (!q.clearStudentId.run(id).changes) throw new AuthError('No retained student ID found for this request.', 404);
+        },
         review(id, decision, reviewer) {
             if (decision !== 'approve' && decision !== 'decline') throw new AuthError('Choose Approve or Decline.', 400);
             return transaction(() => {
@@ -108,7 +116,8 @@ module.exports = function openSignups(db, { AuthError, normalizeLogin, checkPass
                     if (q.user.get(row.login)) throw new AuthError('That username now belongs to an existing account. Decline the request and ask the applicant to use another username.', 409);
                     userId = q.approve.run(now, id).lastInsertRowid;
                 }
-                q.review.run(decision === 'approve' ? 'approved' : 'declined', now, reviewer, userId, id);
+                const status = decision === 'approve' ? 'approved' : 'declined';
+                q.review.run(status, now, reviewer, userId, status, id);
                 return q.get.get(id);
             });
         },

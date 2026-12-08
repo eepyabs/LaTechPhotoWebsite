@@ -247,15 +247,23 @@ test('HTTP: a signup creates only a pending request until an admin approves it',
     assert.ok(updated.recent[0].reviewedAt);
     const { DatabaseSync } = require('node:sqlite');
     const db = new DatabaseSync(path.join(auth.dataDir, 'auth.sqlite'), { readOnly: true });
-    try {
-        assert.equal(db.prepare('SELECT student_id FROM signup_requests WHERE id = ?').get(pending.id).student_id, null);
-    } finally { db.close(); }
+    t.after(() => db.close());
+    const storedId = db.prepare('SELECT student_id FROM signup_requests WHERE id = ?');
+    const clear = headers => call(`/api/admin/signups/${pending.id}/student-id`, { method: 'DELETE', headers });
+    assert.equal(storedId.get(pending.id).student_id, '01234567');
+    assert.deepEqual(updated.roster, [{ id: pending.id, name: pending.name, email: pending.email, studentId: '01234567' }]);
+    assert.equal((await clear({ 'x-requested-with': 'form' })).status, 403);
+    assert.equal((await clear()).status, 204);
+    assert.equal(storedId.get(pending.id).student_id, null);
+    assert.deepEqual((await call('/api/admin/signups')).json.roster, []);
+    assert.equal((await call('/api/admin/signups')).json.recent[0].status, 'approved');
     await call('/api/auth/logout', { method: 'POST' });
     const approved = await login('newstudent');
     assert.equal(approved.status, 200);
     assert.equal(approved.json.user.role, 'member');
     assert.equal((await call('/api/admin/signups')).status, 403);
     assert.equal((await decision({ decision: 'approve' })).status, 403);
+    assert.equal((await clear()).status, 403);
 });
 
 test('HTTP: new signup requests require exactly eight ASCII digits for student ID', async t => {
@@ -327,6 +335,9 @@ test('HTTP: local Cloudflare Tunnel supplies HTTPS and the signup rate-limit add
     assert.equal((await call('/signup.html', { headers: plain })).status, 302);
     const blocked = await call('/api/auth/signup', { method: 'POST', headers: plain, body });
     assert.deepEqual(blocked.json, { error: 'https_required' });
+    assert.equal((await call('/api/admin/signups', { headers: plain })).json.error, 'https_required');
+    assert.equal((await call('/api/admin/signups/1/student-id', { headers: plain, method: 'DELETE' })).json.error, 'https_required');
+    assert.equal((await call('/api/admin/signups', { headers })).status, 401);
     const reopened = open();
     t.after(() => reopened.close());
     for (let i = 0; i < 19; i++) assert.equal(reopened.signups.takeAttempt('192.0.2.47'), 0);

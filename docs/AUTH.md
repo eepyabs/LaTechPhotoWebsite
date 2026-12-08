@@ -38,7 +38,7 @@ Passwords are prompted, never argv/env, so they never enter shell history, `ps`,
 ## Signup requests
 
 - On the login page, **Request an account** asks for a name, `@latech.edu` address, an 8-digit Louisiana Tech student ID, username, and a new password for the club website. The site checks the email domain and ID format, but does **not** verify inbox ownership, the ID, or student status. No emails are sent.
-- Only admins reviewing pending requests can see the student ID in the app. The ID is cleared from the request when approved or declined, never copied to the member account, and not shown in decision history. Existing requests may show “Not provided (older request).”
+- Student IDs are admin-only. Declining clears the ID. Approval retains it under **Signup Requests → Student IDs for school records**, separately from the member account and the Recent decisions list. Once Louisiana Tech confirms the roster update and no longer requires the club copy, an admin can use **Clear student ID** without affecting the account. This clears the live record, not any copies in backups or exports. IDs cleared before this change cannot be recovered through the app.
 - Open **Admin → Signup Requests** to review pending requests. Confirm the applicant outside the site before approving, and tell them the decision through your normal club channel. Approval creates an active member account with their chosen username and password; decline creates no account. Recent decisions show the reviewing admin and time.
 - Requests and the rate limit live in `auth.sqlite`. One pending request or linked account per normalized email. There are 20 submissions per IP in a rolling hour, counting invalid and duplicate submissions. Passwords are stored only as hashes, and the hash is removed from the request after either decision.
 - Public signup strictly requires HTTPS. For Cloudflare Tunnel forwarding to Node over loopback, signup reads `X-Forwarded-Proto` and the validated `CF-Connecting-IP` from that local connection without enabling global proxy trust. Other reverse proxies still need explicit, safe proxy configuration. Verify the public signup page over HTTPS and confirm that plain HTTP redirects before entering credentials.
@@ -49,8 +49,9 @@ Passwords are prompted, never argv/env, so they never enter shell history, `ps`,
 |---|---|---|
 | `POST /api/auth/login` | — | start a session (sets cookie) |
 | `POST /api/auth/signup` | — | request a member account over HTTPS |
-| `GET /api/admin/signups` | admin | list pending requests and 50 recent decisions |
+| `GET /api/admin/signups` | admin | list pending requests, retained roster IDs, and 50 recent decisions over HTTPS |
 | `PATCH /api/admin/signups/:id` | admin | approve or decline a request `{decision}` |
+| `DELETE /api/admin/signups/:id/student-id` | admin | clear the retained ID without changing the member account |
 | `POST /api/auth/logout` | — | end session |
 | `GET /api/auth/me` | any active session | current user |
 | `GET /api/admin/users` | admin | list accounts |
