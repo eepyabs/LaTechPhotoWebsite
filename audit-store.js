@@ -1,0 +1,207 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFile } = require('node:child_process');
+const { randomBytes, randomUUID } = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
+const { promisify } = require('node:util');
+
+const execFileAsync = promisify(execFile);
+
+const idPattern = /^img_\d{4,}_[a-f0-9]{4,16}$/i;
+const maxBytes = 8 * 1024 * 1024;
+const extensions = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp' };
+
+class AuditError extends Error {
+    constructor(message, status) {
+        super(message);
+        this.status = status;
+    }
+}
+
+function fileType(entry) {
+    if (typeof entry?.id !== 'string' || !idPattern.test(entry.id) || typeof entry.fileName !== 'string') return null;
+    const ext = path.extname(entry.fileName);
+    return entry.fileName === entry.id + ext && Object.hasOwn(extensions, ext) ? extensions[ext] : null;
+}
+
+function readImage(dir, entry) {
+    const type = fileType(entry);
+    if (!type) return null;
+    let fd;
+    try {
+        fd = fs.openSync(path.join(dir, entry.fileName), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+        const info = fs.fstatSync(fd);
+        if (!info.isFile() || info.size < 12 || info.size > maxBytes) return null;
+        const bytes = fs.readFileSync(fd);
+        const matches = type === 'jpeg' ? bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))
+            : type === 'png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+                : bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP';
+        return matches ? { bytes, type } : null;
+    } catch (error) {
+        if (error.code === 'ENOENT' || error.code === 'ELOOP') return null;
+        throw error;
+    } finally {
+        if (fd !== undefined) fs.closeSync(fd);
+    }
+}
+
+async function convert(args) {
+    const options = { timeout: 30000, maxBuffer: 128 * 1024, killSignal: 'SIGKILL' };
+    try {
+        try { await execFileAsync('magick', args, options); }
+        catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+            await execFileAsync('convert', args, options);
+        }
+    } catch (error) {
+        if (error.code === 'ENOENT') throw new AuditError('ImageMagick is not installed on the server.', 503);
+        throw new AuditError('The photo could not be converted. It is still pending.', 422);
+    }
+}
+
+function openAudit({ gallery, dir = process.env.GALLERY_AUDIT_DIR || path.join(__dirname, 'picaudit') } = {}) {
+    if (!path.isAbsolute(dir)) throw new Error('GALLERY_AUDIT_DIR must be an absolute path');
+    const manifest = path.join(dir, 'submissions.json');
+
+    function list() {
+        let input;
+        try { input = fs.readFileSync(manifest, 'utf8'); }
+        catch (error) {
+            if (error.code === 'ENOENT') return [];
+            throw error;
+        }
+        const entries = JSON.parse(input);
+        if (!Array.isArray(entries)) throw new Error('Expected a list in submissions.json');
+        return entries;
+    }
+
+    // Both processes keep the existing JSON format. A separate SQLite write
+    // lock protects each read/modify/rename; it is released even on process exit.
+    // Never wait for ImageMagick while holding this lock.
+    function locked(operation) {
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const lock = new DatabaseSync(path.join(dir, '.queue-lock.sqlite'), { timeout: 5000 });
+        try {
+            lock.exec('BEGIN IMMEDIATE');
+            const result = operation();
+            lock.exec('COMMIT');
+            return result;
+        } finally { lock.close(); }
+    }
+
+    function save(entries) {
+        const tmp = path.join(dir, `.${randomUUID()}.tmp`);
+        try {
+            fs.writeFileSync(tmp, JSON.stringify(entries, null, 2), { flag: 'wx', mode: 0o600 });
+            fs.renameSync(tmp, manifest);
+        } finally { fs.rmSync(tmp, { force: true }); }
+    }
+
+    function pending(entries, id) {
+        const entry = entries.find(item => item?.id === id);
+        if (!entry) throw new AuditError('That submission is no longer pending.', 409);
+        return entry;
+    }
+
+    function complete(entries, entry) {
+        save(entries.filter(item => item?.id !== entry.id));
+        if (fileType(entry)) {
+            try { fs.unlinkSync(path.join(dir, entry.fileName)); }
+            catch (error) {
+                if (error.code !== 'ENOENT') console.error('Could not clean up reviewed photo:', error);
+            }
+        }
+        return entry;
+    }
+
+    function samePhoto(a, b) {
+        return a?.submittedAt === b.submittedAt && a?.title === b.title && a?.photographer === b.photographer;
+    }
+
+    function alreadyPublished(entry) {
+        const photo = gallery.list().find(photo => photo.id === entry.id);
+        if (photo && !samePhoto(photo, entry)) throw new AuditError('This submission ID belongs to a different gallery photo.', 409);
+        return Boolean(photo);
+    }
+
+    async function approve(id) {
+        let stage;
+        try {
+            const prepared = locked(() => {
+                const entries = list();
+                const entry = pending(entries, id);
+                if (alreadyPublished(entry)) return { reviewed: complete(entries, entry) };
+                const image = readImage(dir, entry);
+                if (!image) throw new AuditError('The saved photo is missing or unreadable.', 422);
+                stage = fs.mkdtempSync(path.join(dir, '.publish-'));
+                const source = path.join(stage, entry.fileName);
+                fs.writeFileSync(source, image.bytes);
+                return { entry, input: `${image.type}:${source}[0]` };
+            });
+            if (prepared.reviewed) return prepared.reviewed;
+            const full = `${id}.jpg`;
+            const preview = `${id}_preview.webp`;
+            const args = ['-limit', 'thread', '2', '-limit', 'memory', '256MiB', '-limit', 'map', '512MiB',
+                '-limit', 'disk', '1GiB', prepared.input, '-auto-orient', '-strip'];
+            await convert([...args, '-quality', '92', path.join(stage, full)]);
+            await convert([...args, '-resize', '900x900>', '-quality', '82', path.join(stage, preview)]);
+            return locked(() => {
+                const entries = list();
+                const entry = pending(entries, id);
+                if (JSON.stringify(entry) !== JSON.stringify(prepared.entry)) {
+                    throw new AuditError('That submission changed during review. Refresh and try again.', 409);
+                }
+                if (!alreadyPublished(entry)) gallery.publish({
+                    id, title: entry.title, photographer: entry.photographer,
+                    full: `/gallery/images/${full}`, preview: `/gallery/images/${preview}`,
+                    submittedAt: entry.submittedAt, approvedAt: new Date().toISOString(),
+                }, stage);
+                return complete(entries, entry);
+            });
+        } finally {
+            if (stage) {
+                try { fs.rmSync(stage, { recursive: true, force: true }); }
+                catch (error) { console.error('Could not clean up staged gallery images:', error); }
+            }
+        }
+    }
+
+    function reject(id) {
+        return locked(() => {
+            const entries = list();
+            const entry = pending(entries, id);
+            const photo = gallery.list().find(photo => photo.id === id);
+            complete(entries, entry);
+            if (photo && samePhoto(photo, entry)) throw new AuditError('That photo has already been published.', 409);
+            return entry;
+        });
+    }
+
+    function enqueue({ title, photographer, originalName, submittedBy, submittedByTag, bytes }) {
+        const ext = path.extname(originalName || '').toLowerCase();
+        if (!Object.hasOwn(extensions, ext)) throw new AuditError('Please submit a JPG, PNG, or WebP image.', 422);
+        if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > maxBytes) {
+            throw new AuditError('Please submit a valid photo under 8MB.', 422);
+        }
+        return locked(() => {
+            const entries = list();
+            const highest = [...gallery.list(), ...entries].reduce((max, photo) => {
+                const number = Number(/^img_(\d+)_/i.exec(photo?.id)?.[1]);
+                return Number.isSafeInteger(number) && number < Number.MAX_SAFE_INTEGER ? Math.max(max, number) : max;
+            }, 0);
+            const id = `img_${String(highest + 1).padStart(4, '0')}_${randomBytes(6).toString('hex').toUpperCase()}`;
+            const fileName = id + (ext === '.jpeg' ? '.jpg' : ext);
+            const file = path.join(dir, fileName);
+            const entry = { id, fileName, title, photographer, originalName, submittedBy, submittedByTag,
+                submittedAt: new Date().toISOString() };
+            fs.writeFileSync(file, bytes, { flag: 'wx', mode: 0o600 });
+            try { save([...entries, entry]); }
+            catch (error) { fs.rmSync(file, { force: true }); throw error; }
+            return entry;
+        });
+    }
+
+    return { list, enqueue, approve, reject, image: id => readImage(dir, list().find(entry => entry?.id === id)) };
+}
+
+module.exports = { openAudit, AuditError };

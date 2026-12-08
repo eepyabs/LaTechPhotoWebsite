@@ -9,11 +9,15 @@ The website and Discord bot share `gallery.sqlite` and an `images/` directory on
 3. Ensure the backed-up server gallery is present under `public/gallery/`. From the website checkout, as the service user with that environment, run `npm run gallery:init`. Check the reported count against the live manifest. Missing files or conflicting IDs abort the import; fix the source and retry. Existing files are never removed. After a successful import, restarting or rerunning does not reread the JSON. Website startup uses the same initializer.
 4. Start the updated website, check `/gallery-data` and open a preview and full-size photo. Start the updated bot. Approve one test submission and check the gallery and random-photo command. Never run the JSON-writing bot against the migrated site. If using a reverse proxy, forward `/gallery-data` and `/gallery/` to Express; do not serve those paths directly from the old checkout.
 
-Pending moderation still uses the bot’s private `picaudit/` queue. To place it on persistent storage too, copy the whole existing queue while the bot is stopped, then set the absolute `GALLERY_AUDIT_DIR` on the bot to the copied folder, e.g. `/var/lib/latech-photo-gallery/audit`. Do not start with an empty queue if there are pending submissions.
+## Enable the admin photo audit on an existing SQLite installation
+
+1. Stop both services and back up the current gallery and **existing** audit directory. Update both checkouts before restarting either process. The updated bot imports `audit-store.js` from `WEBSITE_DIR`; do not run an older bot against the queue while website review is enabled.
+2. Both processes default to the same website checkout’s `picaudit/` directory. If the bot already sets `GALLERY_AUDIT_DIR`, set that same absolute path on the website, too. To move the queue, copy the whole directory while both processes are stopped. Keep `submissions.json` and the pending photo files together. Run both services as the same unprivileged user with access to that directory and ImageMagick on `PATH`.
+3. Start both services. Sign in as a website admin and open **Admin → Photo audit**. Check that the same existing submissions appear there and in Discord’s `/audit`. Review a test submission, then confirm it disappears from the pending lists in both places.
 
 ## Publishing
 
-The bot converts the original and preview in a private staging directory. Only after both files are available does the shared store commit the approved row. Failed conversions leave the submission pending. The website serves only filenames referenced by approved rows; the database and moderation queue have no public URLs. There is no public write endpoint.
+The website and bot share one moderation queue. Approving from either one stages the full JPEG and WebP preview, publishes both to the SQLite-backed gallery, then removes the pending entry. Rejecting removes the pending entry without publishing. Failed conversions leave the submission pending. Already-posted Discord review cards can remain in the channel, but their buttons cannot review the same submission a second time. Pending images are only served through the signed-in admin API, not through the public gallery.
 
 ## Back up, restore, roll back
 

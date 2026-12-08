@@ -5,11 +5,12 @@ const { openAuth } = require('./auth-store');
 const { openEvents } = require('./events-store');
 const galleryRoutes = require('./gallery-data');
 const authRoutes = require('./auth-routes');
+const { openAudit } = require('./audit-store');
 
-function createApp(store, auth, events) {
+function createApp(store, auth, events, { auditDir } = {}) {
     const app = express();
     const publicDir = path.join(__dirname, 'public');
-    if (auth) app.use(authRoutes(auth, { events }));
+    if (auth) app.use(authRoutes(auth, { events, audit: openAudit({ gallery: store, dir: auditDir }) }));
     app.use(galleryRoutes(store));
     // The legacy gallery is an import source, never a public fallback.
     for (const dir of ['archive', 'assets', 'css', 'data', 'js', 'previews']) {

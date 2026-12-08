@@ -36,38 +36,47 @@
         </section>
 
         <section id="panel-view" hidden>
-            <div class="admin-toolbar">
-                <h2>Accounts</h2>
-                <div class="admin-row">
-                    <button class="button" id="new-account-btn" type="button">New account</button>
-                    <a class="button button-quiet" href="#admin-events">Manage events</a>
-                    <button class="button button-quiet" id="logout-btn" type="button">Sign out</button>
+            <div class="admin-toolbar admin-navigation">
+                <div class="admin-tabs" role="tablist" aria-label="Admin sections">
+                    <button id="tab-accounts" type="button" role="tab" aria-selected="true" aria-controls="admin-accounts">Accounts</button>
+                    <button id="tab-events" type="button" role="tab" aria-selected="false" aria-controls="admin-events" tabindex="-1">Events</button>
+                    <button id="tab-audit" type="button" role="tab" aria-selected="false" aria-controls="admin-audit" tabindex="-1">Photo audit</button>
                 </div>
+                <button class="button button-quiet" id="logout-btn" type="button">Sign out</button>
+                <p class="admin-status" id="logout-status" role="status" hidden></p>
             </div>
-            <form id="new-account-form" class="admin-card" hidden>
-                <h3>New account</h3>
-                <label for="new-login">Login</label>
-                <input id="new-login" autocomplete="off" required>
-                <label for="new-password">Password (10+ characters)</label>
-                <input id="new-password" type="password" autocomplete="new-password" required>
-                <label for="new-role">Role</label>
-                <select id="new-role"><option value="member">member</option><option value="admin">admin</option></select>
-                <div class="admin-row">
-                    <button class="button" type="submit">Create</button>
-                    <button class="button button-quiet" type="button" id="cancel-new-btn">Cancel</button>
+            <section id="admin-accounts" role="tabpanel" aria-labelledby="tab-accounts">
+                <div class="admin-toolbar">
+                    <h2>Accounts</h2>
+                    <div class="admin-row">
+                        <button class="button" id="new-account-btn" type="button">New account</button>
+                    </div>
                 </div>
-            </form>
-            <div class="admin-table-wrap">
-                <table class="admin-table">
-                    <thead>
-                        <tr><th>Login</th><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr>
-                    </thead>
-                    <tbody id="users-body"></tbody>
-                </table>
-            </div>
-            <p class="admin-status" id="panel-status" role="status"></p>
+                <form id="new-account-form" class="admin-card" hidden>
+                    <h3>New account</h3>
+                    <label for="new-login">Login</label>
+                    <input id="new-login" autocomplete="off" required>
+                    <label for="new-password">Password (10+ characters)</label>
+                    <input id="new-password" type="password" autocomplete="new-password" required>
+                    <label for="new-role">Role</label>
+                    <select id="new-role"><option value="member">member</option><option value="admin">admin</option></select>
+                    <div class="admin-row">
+                        <button class="button" type="submit">Create</button>
+                        <button class="button button-quiet" type="button" id="cancel-new-btn">Cancel</button>
+                    </div>
+                </form>
+                <div class="admin-table-wrap">
+                    <table class="admin-table">
+                        <thead>
+                            <tr><th>Login</th><th>Role</th><th>Status</th><th>Last login</th><th>Actions</th></tr>
+                        </thead>
+                        <tbody id="users-body"></tbody>
+                    </table>
+                </div>
+                <p class="admin-status" id="panel-status" role="status"></p>
+            </section>
 
-            <section class="admin-events" id="admin-events" aria-labelledby="admin-events-heading">
+            <section class="admin-events" id="admin-events" role="tabpanel" aria-labelledby="tab-events" hidden>
                 <div class="admin-toolbar">
                     <h2 id="admin-events-heading">Events</h2>
                     <div class="admin-row">
@@ -116,10 +125,23 @@
                 <p class="admin-status" id="event-status" role="status"></p>
                 <ul class="admin-event-list" id="admin-event-list"></ul>
             </section>
+
+            <section id="admin-audit" role="tabpanel" aria-labelledby="tab-audit" hidden>
+                <div class="admin-toolbar">
+                    <div>
+                        <h2>Photo audit</h2>
+                        <p id="audit-count" class="audit-meta"></p>
+                    </div>
+                    <button class="button button-quiet" id="audit-refresh" type="button">Refresh queue</button>
+                </div>
+                <p class="admin-status" id="audit-status" role="status"></p>
+                <ul id="audit-list" class="audit-list" aria-label="Pending photo submissions"></ul>
+            </section>
         </section>
     </main>
 
     <script src="/js/site.js"></script>
+    <script src="/js/admin-audit.js"></script>
     <script src="/js/admin.js"></script>
 </body>
 </html>

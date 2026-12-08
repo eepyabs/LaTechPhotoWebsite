@@ -48,6 +48,35 @@
     let editingEventId = null;
     let eventBusy = false;
     let eventView = 0;
+    const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')];
+    const audit = window.createAdminAuditView({ api, setStatus, onAccessError: handleAccessError });
+
+    function selectTab(selected) {
+        for (const tab of tabs) {
+            const active = tab === selected;
+            tab.setAttribute('aria-selected', String(active));
+            tab.tabIndex = active ? 0 : -1;
+            document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
+        }
+        if (selected.id === 'tab-events') loadEvents();
+        if (selected.id === 'tab-audit') audit.load();
+    }
+
+    for (const [index, tab] of tabs.entries()) {
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', event => {
+            const next = {
+                ArrowLeft: (index + tabs.length - 1) % tabs.length,
+                ArrowRight: (index + 1) % tabs.length,
+                Home: 0,
+                End: tabs.length - 1,
+            }[event.key];
+            if (!Number.isInteger(next)) return;
+            event.preventDefault();
+            tabs[next].focus();
+            selectTab(tabs[next]);
+        });
+    }
 
     function setStatus(el, message, isError = false) {
         el.textContent = message || '';
@@ -73,9 +102,10 @@
         signInLink.hidden = Boolean(me);
         sessionLine.hidden = !me;
         if (me) sessionLine.textContent = `${me.login} (${me.role})`;
-        if (view === 'panel') {
-            loadEvents();
+        if (isPanel) {
+            selectTab(tabs.find(tab => `#${tab.getAttribute('aria-controls')}` === window.location.hash) || tabs[0]);
         } else {
+            audit.clear();
             eventView++;
             closeEventForm();
             eventList.replaceChildren();
@@ -282,7 +312,11 @@
         try {
             await api('/api/auth/logout', { method: 'POST' });
             window.location.replace('/login.html');
-        } catch (error) { setStatus(panelStatus, `Could not sign out: ${friendly(error)}`, true); }
+        } catch (error) {
+            const status = document.getElementById('logout-status');
+            status.hidden = false;
+            setStatus(status, `Could not sign out: ${friendly(error)}`, true);
+        }
     });
 
     document.getElementById('new-account-btn').addEventListener('click', () => { newAccountForm.hidden = false; });
