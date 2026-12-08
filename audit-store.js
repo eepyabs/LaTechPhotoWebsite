@@ -81,7 +81,17 @@ async function prepareWebsitePhoto(originalName, bytes) {
     const type = validateImage(bytes, ext);
     const targetBytes = 4 * 1024 * 1024;
     if (bytes.length <= targetBytes) return { bytes, imageExtension: ext };
+    const failure = 'Could not compress this photo. Try exporting it as a smaller JPG or WebP.';
+    return { bytes: await compressWebp(bytes, type, targetBytes, [[3200, 90], [2400, 84]], failure), imageExtension: '.webp' };
+}
 
+function prepareOfficerPortrait(originalName, bytes) {
+    const type = validateImage(bytes, path.extname(originalName).toLowerCase());
+    return compressWebp(bytes, type, 512 * 1024, [[1200, 85], [900, 80]],
+        'Could not process this portrait. Try exporting it as a JPG or PNG.');
+}
+
+async function compressWebp(bytes, type, targetBytes, settings, failure) {
     if (activeCompressions >= 2) throw new AuditError('Photo processing is busy. Wait a moment and try again.', 503);
     activeCompressions++;
     let stage;
@@ -89,12 +99,11 @@ async function prepareWebsitePhoto(originalName, bytes) {
         stage = await mkdtemp(path.join(tmpdir(), 'club-upload-'));
         await writeFile(path.join(stage, 'source'), bytes, { mode: 0o600 });
         const output = path.join(stage, 'photo.webp');
-        const failure = 'Could not compress this photo. Try exporting it as a smaller JPG or WebP.';
-        for (const [edge, quality] of [[3200, 90], [2400, 84]]) {
+        for (const [edge, quality] of settings) {
             await convert(['-limit', 'thread', '2', '-limit', 'memory', '128MiB', '-limit', 'map', '256MiB',
                 '-limit', 'disk', '512MiB', `${type}:source[0]`, '-auto-orient', '-resize', `${edge}x${edge}>`,
                 '-colorspace', 'sRGB', '-strip', '-quality', String(quality), 'photo.webp'], { cwd: stage, failure });
-            if ((await stat(output)).size <= targetBytes) return { bytes: await readFile(output), imageExtension: '.webp' };
+            if ((await stat(output)).size <= targetBytes) return await readFile(output);
         }
         throw new AuditError(failure, 422);
     } finally {
@@ -250,4 +259,4 @@ function openAudit({ gallery, dir = process.env.GALLERY_AUDIT_DIR || path.join(_
     return { list, enqueue, approve, reject, image: id => readImage(dir, list().find(entry => entry?.id === id)) };
 }
 
-module.exports = { openAudit, AuditError, prepareWebsitePhoto };
+module.exports = { openAudit, AuditError, prepareWebsitePhoto, prepareOfficerPortrait };

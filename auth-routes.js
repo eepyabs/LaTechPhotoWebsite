@@ -3,6 +3,7 @@ const { AuthError, SESSION_MS } = require('./auth-store');
 const eventRoutes = require('./events-routes');
 const auditRoutes = require('./audit-routes');
 const submissionRoutes = require('./submission-routes');
+const officerRoutes = require('./officers-routes');
 
 const COOKIE = 'lp_session';
 
@@ -42,7 +43,7 @@ function sendError(res, error) {
     res.status(status).json({ error: status === 500 ? 'server_error' : error.message });
 }
 
-module.exports = function authRoutes(auth, { events, audit, secureCookies = process.env.NODE_ENV === 'production' } = {}) {
+module.exports = function authRoutes(auth, { events, audit, officers, secureCookies = process.env.NODE_ENV === 'production' } = {}) {
     const router = express.Router();
     const json = express.json({ limit: '16kb' });
     const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: secureCookies, path: '/' };
@@ -109,6 +110,7 @@ module.exports = function authRoutes(auth, { events, audit, secureCookies = proc
     });
 
     if (events) router.use(eventRoutes(events, { admin, csrfGuard, json }));
+    if (officers) router.use(officerRoutes(officers, { admin, csrfGuard, json }));
     if (audit) {
         router.use(auditRoutes(audit, { admin, csrfGuard }));
         router.use(submissionRoutes(audit, { authenticated, csrfGuard }));

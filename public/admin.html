@@ -41,6 +41,7 @@
                     <button id="tab-accounts" type="button" role="tab" aria-selected="true" aria-controls="admin-accounts">Accounts</button>
                     <button id="tab-events" type="button" role="tab" aria-selected="false" aria-controls="admin-events" tabindex="-1">Events</button>
                     <button id="tab-audit" type="button" role="tab" aria-selected="false" aria-controls="admin-audit" tabindex="-1">Photo audit</button>
+                    <button id="tab-officers" type="button" role="tab" aria-selected="false" aria-controls="admin-officers" tabindex="-1">Club officers</button>
                 </div>
                 <button class="button button-quiet" id="logout-btn" type="button">Sign out</button>
                 <p class="admin-status" id="logout-status" role="status" hidden></p>
@@ -137,11 +138,44 @@
                 <p class="admin-status" id="audit-status" role="status"></p>
                 <ul id="audit-list" class="audit-list" aria-label="Pending photo submissions"></ul>
             </section>
+
+            <section id="admin-officers" role="tabpanel" aria-labelledby="tab-officers" hidden>
+                <div class="admin-toolbar">
+                    <h2>Club officers</h2>
+                    <div class="admin-row">
+                        <a class="button button-quiet" href="/About_Us.html#team-heading">View public roster</a>
+                        <button class="button" id="officer-add" type="button" disabled>Add officer</button>
+                    </div>
+                </div>
+                <p class="officer-help">Profiles appear on the About page in the order shown. Changes go live when saved.</p>
+                <form id="officer-form" class="admin-card" method="post" action="/api/admin/officers" enctype="multipart/form-data" hidden>
+                    <h3 id="officer-form-heading">Add officer</h3>
+                    <label for="officer-name">Name</label>
+                    <input id="officer-name" name="name" maxlength="100" required>
+                    <label for="officer-role">Role</label>
+                    <input id="officer-role" name="role" maxlength="100" required>
+                    <label for="officer-bio">Bio (optional)</label>
+                    <textarea id="officer-bio" name="bio" maxlength="1000" rows="4"></textarea>
+                    <div id="officer-current-portrait" hidden></div>
+                    <label for="officer-portrait" id="officer-portrait-label">Portrait (optional)</label>
+                    <input id="officer-portrait" type="file" name="portrait" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-describedby="officer-portrait-help">
+                    <p class="officer-help" id="officer-portrait-help">JPG, PNG, or WebP up to 8 MB.</p>
+                    <label class="officer-remove-portrait" id="officer-remove-option" hidden><input type="checkbox" name="removePortrait" value="true"> Remove current portrait</label>
+                    <p class="admin-status" id="officer-form-status" role="status"></p>
+                    <div class="admin-row">
+                        <button class="button" id="officer-save" type="submit">Save profile</button>
+                        <button class="button button-quiet" id="officer-cancel" type="button">Cancel</button>
+                    </div>
+                </form>
+                <p class="admin-status" id="officer-status" role="status"></p>
+                <ol class="officer-list" id="officer-list" aria-label="Club officers in public display order"></ol>
+            </section>
         </section>
     </main>
 
     <script src="/js/site.js"></script>
     <script src="/js/admin-audit.js"></script>
+    <script src="/js/admin-officers.js"></script>
     <script src="/js/admin.js"></script>
 </body>
 </html>

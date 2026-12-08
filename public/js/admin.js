@@ -2,11 +2,12 @@
     // All state changes go through fetch with this header set; the server
     // refuses POST/PATCH/DELETE without it, which a cross-site form cannot do.
     async function api(path, opts = {}) {
+        const multipart = opts.body instanceof FormData;
         const response = await fetch(path, {
             method: opts.method,
-            headers: { 'content-type': 'application/json', 'x-requested-with': 'fetch' },
+            headers: { ...(!multipart && { 'content-type': 'application/json' }), 'x-requested-with': 'fetch' },
             credentials: 'same-origin',
-            body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+            body: multipart || opts.body === undefined ? opts.body : JSON.stringify(opts.body),
         });
         if (response.status === 204) return null;
         const body = await response.json().catch(() => null);
@@ -50,6 +51,7 @@
     let eventView = 0;
     const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')];
     const audit = window.createAdminAuditView({ api, setStatus, onAccessError: handleAccessError });
+    const officers = window.createAdminOfficersView({ api, setStatus, onAccessError: handleAccessError });
 
     function selectTab(selected) {
         for (const tab of tabs) {
@@ -60,6 +62,7 @@
         }
         if (selected.id === 'tab-events') loadEvents();
         if (selected.id === 'tab-audit') audit.load();
+        if (selected.id === 'tab-officers') officers.load();
     }
 
     for (const [index, tab] of tabs.entries()) {
@@ -106,6 +109,7 @@
             selectTab(tabs.find(tab => `#${tab.getAttribute('aria-controls')}` === window.location.hash) || tabs[0]);
         } else {
             audit.clear();
+            officers.clear();
             eventView++;
             closeEventForm();
             eventList.replaceChildren();

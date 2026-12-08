@@ -1,16 +1,33 @@
 const express = require('express');
 const path = require('node:path');
+const { readFileSync } = require('node:fs');
 const { openGallery } = require('./gallery-store');
 const { openAuth } = require('./auth-store');
 const { openEvents } = require('./events-store');
 const galleryRoutes = require('./gallery-data');
 const authRoutes = require('./auth-routes');
 const { openAudit } = require('./audit-store');
+const { openOfficers } = require('./officers-store');
+const renderOfficers = require('./officers-page');
 
-function createApp(store, auth, events, { auditDir } = {}) {
+function createApp(store, auth, events, { auditDir, officers } = {}) {
     const app = express();
     const publicDir = path.join(__dirname, 'public');
-    if (auth) app.use(authRoutes(auth, { events, audit: openAudit({ gallery: store, dir: auditDir }) }));
+    if (auth) app.use(authRoutes(auth, { events, officers, audit: openAudit({ gallery: store, dir: auditDir }) }));
+    if (officers) {
+        const about = readFileSync(path.join(publicDir, 'About_Us.html'), 'utf8');
+        app.get('/About_Us.html', (req, res) => {
+            res.set('Cache-Control', 'no-cache').type('html')
+                .send(about.replace('<!-- CLUB_OFFICERS -->', () => renderOfficers(officers.list())));
+        });
+        app.get('/officer-portraits/:id.webp', (req, res) => {
+            const { id } = req.params;
+            const bytes = /^[0-9a-f-]{36}$/.test(id) && officers.portrait(id);
+            if (!bytes) return res.sendStatus(404);
+            res.set({ 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' })
+                .type('image/webp').send(Buffer.from(bytes));
+        });
+    }
     app.use(galleryRoutes(store));
     // The legacy gallery is an import source, never a public fallback.
     for (const dir of ['archive', 'assets', 'css', 'data', 'js', 'previews']) {
@@ -25,14 +42,15 @@ if (require.main === module) {
     const store = openGallery();
     const auth = openAuth({ dataDir: store.dataDir });
     const events = openEvents({ dataDir: store.dataDir });
-    const app = createApp(store, auth, events);
+    const officers = openOfficers({ dataDir: store.dataDir });
+    const app = createApp(store, auth, events, { officers });
     // Behind nginx or similar, req.ip otherwise reports the proxy, which would
     // pool every login attempt together. Set TRUST_PROXY=1 on proxied servers.
     if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
     const server = app.listen(process.env.PORT || 80, () => {
         console.log(`Gallery serving on port ${server.address().port} from ${store.dataDir}`);
     });
-    server.on('close', () => { events.close(); auth.close(); store.close(); });
+    server.on('close', () => { officers.close(); events.close(); auth.close(); store.close(); });
 }
 
 module.exports = { createApp };
