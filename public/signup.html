@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex">
+    <title>Request an account · LA Tech Photography Club</title>
+    <link rel="icon" href="/assets/fav/site/favicon.ico">
+    <link rel="stylesheet" href="/css/styles.css">
+    <link rel="stylesheet" href="/css/admin.css">
+    <script src="/js/site.js" defer></script>
+    <script src="/js/signup.js" defer></script>
+</head>
+<body>
+    <header class="site-header">
+        <nav class="nav" aria-label="Main navigation">
+            <a class="brand-link" href="/">
+                <img class="brand-logo" src="/assets/logos/photo-club-logo.png" alt="">
+                <span>LA Tech Photography Club</span>
+            </a>
+            <div class="nav-links">
+                <a href="/login.html" data-account-link>Log in</a>
+                <a href="/admin.html" data-admin-link hidden>Admin</a>
+                <button class="theme-toggle" type="button" data-theme-toggle>Theme</button>
+            </div>
+        </nav>
+    </header>
+
+    <main class="section admin-main account-main">
+        <h1>Request an account</h1>
+        <form class="admin-card" id="signup-form" method="post" action="/api/auth/signup" hidden>
+            <p class="signup-help">A club admin reviews each request. You can log in after approval. We don’t send verification or decision emails.</p>
+            <label for="signup-name">Name</label>
+            <input id="signup-name" name="name" autocomplete="name" maxlength="100" required>
+            <label for="signup-email">Louisiana Tech email</label>
+            <input id="signup-email" name="email" type="email" autocomplete="email" maxlength="75" placeholder="you@latech.edu" required>
+            <label for="signup-login">Username (3–32 characters)</label>
+            <input id="signup-login" name="login" autocomplete="username" autocapitalize="none" minlength="3" maxlength="32" aria-describedby="signup-login-help" required>
+            <p class="signup-help" id="signup-login-help">Use letters, numbers, periods, hyphens, or underscores.</p>
+            <label for="signup-password">Club website password (10+ characters)</label>
+            <input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="10" maxlength="256" aria-describedby="signup-password-help" required>
+            <p class="signup-help" id="signup-password-help">Choose a new password. Don’t use your Louisiana Tech password.</p>
+            <button class="button" type="submit">Submit for review</button>
+        </form>
+        <p class="admin-status account-status" id="signup-status" role="status" tabindex="-1"></p>
+        <p class="signup-link"><a href="/login.html">Back to log in</a> · <a href="/Contact_Us.html">Contact the club</a></p>
+        <noscript>Enable JavaScript to request an account.</noscript>
+    </main>
+</body>
+</html>

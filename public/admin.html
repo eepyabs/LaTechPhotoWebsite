@@ -39,6 +39,7 @@
             <div class="admin-toolbar admin-navigation">
                 <div class="admin-tabs" role="tablist" aria-label="Admin sections">
                     <button id="tab-accounts" type="button" role="tab" aria-selected="true" aria-controls="admin-accounts">Accounts</button>
+                    <button id="tab-signups" type="button" role="tab" aria-selected="false" aria-controls="admin-signups" tabindex="-1">Signup Requests</button>
                     <button id="tab-events" type="button" role="tab" aria-selected="false" aria-controls="admin-events" tabindex="-1">Events</button>
                     <button id="tab-audit" type="button" role="tab" aria-selected="false" aria-controls="admin-audit" tabindex="-1">Photo audit</button>
                     <button id="tab-officers" type="button" role="tab" aria-selected="false" aria-controls="admin-officers" tabindex="-1">Club officers</button>
@@ -75,6 +76,19 @@
                     </table>
                 </div>
                 <p class="admin-status" id="panel-status" role="status"></p>
+            </section>
+
+            <section class="signup-requests" id="admin-signups" role="tabpanel" aria-labelledby="tab-signups" hidden>
+                <div class="admin-toolbar">
+                    <h2>Signup Requests</h2>
+                    <button class="button button-quiet" id="refresh-signups" type="button">Refresh requests</button>
+                </div>
+                <p class="signup-help">Email addresses are self-reported. Verify the applicant separately before approving. The site does not send decision emails.</p>
+                <p class="admin-status" id="signup-review-status" role="status"></p>
+                <h3>Pending review</h3>
+                <ul class="admin-event-list" id="pending-signups"></ul>
+                <h3>Recent decisions</h3>
+                <ul class="admin-event-list" id="reviewed-signups"></ul>
             </section>
 
             <section class="admin-events" id="admin-events" role="tabpanel" aria-labelledby="tab-events" hidden>
@@ -176,6 +190,7 @@
     <script src="/js/site.js"></script>
     <script src="/js/admin-audit.js"></script>
     <script src="/js/admin-officers.js"></script>
+    <script src="/js/admin-signups.js"></script>
     <script src="/js/admin.js"></script>
 </body>
 </html>

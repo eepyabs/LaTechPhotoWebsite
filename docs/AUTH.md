@@ -35,11 +35,21 @@ Passwords are prompted, never argv/env, so they never enter shell history, `ps`,
 - Set `NODE_ENV=production` on an HTTPS deployment so cookies carry `Secure`.
 - Without `auth.sqlite` present, the public site is unchanged; only `/admin.html` and `/api/auth/*`, `/api/admin/*` are new.
 
+## Signup requests
+
+- On the login page, **Request an account** asks for a name, `@latech.edu` address, username, and a new password for the club website. The domain is checked, but inbox ownership and student status are **not** verified. No emails are sent.
+- Open **Admin → Signup Requests** to review pending requests. Confirm the applicant outside the site before approving, and tell them the decision through your normal club channel. Approval creates an active member account with their chosen username and password; decline creates no account. Recent decisions show the reviewing admin and time.
+- Requests and the rate limit live in `auth.sqlite`. One pending request or linked account per normalized email. There are 20 submissions per IP in a rolling hour, counting invalid and duplicate submissions. Only a password hash is stored, and it is removed from the request after either decision.
+- Public signup strictly requires HTTPS. If TLS terminates at a trusted, single reverse proxy, configure it to overwrite forwarded IP and protocol headers and use `TRUST_PROXY=1`; don't enable proxy trust on a directly reachable app. Set `NODE_ENV=production` for secure session cookies, and verify the signup page can be reached over HTTPS and plain HTTP redirects at the edge before launch.
+
 ## Endpoints
 
 | Route | Auth | Purpose |
 |---|---|---|
 | `POST /api/auth/login` | — | start a session (sets cookie) |
+| `POST /api/auth/signup` | — | request a member account over HTTPS |
+| `GET /api/admin/signups` | admin | list pending requests and 50 recent decisions |
+| `PATCH /api/admin/signups/:id` | admin | approve or decline a request `{decision}` |
 | `POST /api/auth/logout` | — | end session |
 | `GET /api/auth/me` | any active session | current user |
 | `GET /api/admin/users` | admin | list accounts |

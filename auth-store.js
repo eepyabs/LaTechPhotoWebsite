@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
+const openSignups = require('./signup-store');
 
 const defaultDir = path.join(os.homedir(), '.local', 'share', 'latech-photo-gallery');
 const scryptParams = { N: 1 << 15, r: 8, p: 1, keylen: 32, maxmem: 64 * 1024 * 1024 };
@@ -79,6 +80,7 @@ function openAuth({ dataDir = process.env.GALLERY_DATA_DIR || defaultDir, scrypt
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     dataDir = fs.realpathSync(dataDir);
     const db = new DatabaseSync(path.join(dataDir, 'auth.sqlite'), { timeout: 30000 });
+    let signups;
     try {
         db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
             CREATE TABLE IF NOT EXISTS users (
@@ -94,6 +96,7 @@ function openAuth({ dataDir = process.env.GALLERY_DATA_DIR || defaultDir, scrypt
             ) STRICT;
             CREATE TABLE IF NOT EXISTS login_attempts (key TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
             CREATE INDEX IF NOT EXISTS attempts_key ON login_attempts(key);`);
+        signups = openSignups(db, { AuthError, normalizeLogin, checkPassword, hashPassword: password => hashPassword(password, scrypt) });
     } catch (error) {
         db.close();
         throw error;
@@ -138,6 +141,7 @@ function openAuth({ dataDir = process.env.GALLERY_DATA_DIR || defaultDir, scrypt
 
     return {
         dataDir,
+        signups,
         countAdmins: () => q.activeAdmins.get().n,
         listUsers: () => q.users.all().map(publicUser),
         getUserByLogin: login => {

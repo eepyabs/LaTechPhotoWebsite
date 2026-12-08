@@ -43,7 +43,7 @@ function sendError(res, error) {
     res.status(status).json({ error: status === 500 ? 'server_error' : error.message });
 }
 
-module.exports = function authRoutes(auth, { events, audit, officers, secureCookies = process.env.NODE_ENV === 'production' } = {}) {
+module.exports = function authRoutes(auth, { events, audit, officers, allowInsecureSignup = false, secureCookies = process.env.NODE_ENV === 'production' } = {}) {
     const router = express.Router();
     const json = express.json({ limit: '16kb' });
     const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: secureCookies, path: '/' };
@@ -86,6 +86,28 @@ module.exports = function authRoutes(auth, { events, audit, officers, secureCook
     // The user id comes from our own list endpoint; still reject anything not numeric up front.
     const numericId = (req, res, next) => /^\d+$/.test(req.params.id) ? next() : res.status(404).json({ error: 'not_found' });
     const mutate = [numericId, ...admin, json, csrfGuard];
+    const noStore = (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
+
+    function limitSignup(req, res, next) {
+        if (!req.secure && !allowInsecureSignup) return res.status(403).json({ error: 'https_required' });
+        try {
+            const retryMs = auth.signups.takeAttempt(req.ip);
+            if (!retryMs) return next();
+            res.set('Retry-After', String(Math.ceil(retryMs / 1000)));
+            res.status(429).json({ error: 'too_many_attempts' });
+        } catch (error) { sendError(res, error); }
+    }
+
+    router.post('/api/auth/signup', noStore, csrfGuard, limitSignup, json, (req, res) => {
+        try { auth.signups.submit(req.body ?? {}); res.status(202).json({ status: 'pending' }); }
+        catch (error) { sendError(res, error); }
+    });
+
+    router.get('/api/admin/signups', noStore, admin, (req, res) => res.json(auth.signups.list()));
+    router.patch('/api/admin/signups/:id', noStore, mutate, (req, res) => {
+        try { res.json(auth.signups.review(Number(req.params.id), req.body?.decision, req.user.login)); }
+        catch (error) { sendError(res, error); }
+    });
 
     router.post('/api/admin/users/:id/password', mutate, (req, res) => {
         try { auth.setPassword(req.params.id, req.body?.password); res.sendStatus(204); }

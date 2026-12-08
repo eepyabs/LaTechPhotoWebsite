@@ -52,6 +52,14 @@
     const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')];
     const audit = window.createAdminAuditView({ api, setStatus, onAccessError: handleAccessError });
     const officers = window.createAdminOfficersView({ api, setStatus, onAccessError: handleAccessError });
+    const signups = window.createAdminSignupsView({ api, setStatus, onAccessError: handleAccessError, onApproved: refreshApprovedAccounts });
+
+    async function refreshApprovedAccounts() {
+        try { await refresh(); }
+        catch (error) {
+            if (!handleAccessError(error)) setStatus(panelStatus, 'Account approved. Reload this page to refresh the accounts list.', true);
+        }
+    }
 
     function selectTab(selected) {
         for (const tab of tabs) {
@@ -60,6 +68,7 @@
             tab.tabIndex = active ? 0 : -1;
             document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
         }
+        if (selected.id === 'tab-signups') signups.load();
         if (selected.id === 'tab-events') loadEvents();
         if (selected.id === 'tab-audit') audit.load();
         if (selected.id === 'tab-officers') officers.load();
@@ -110,6 +119,7 @@
         } else {
             audit.clear();
             officers.clear();
+            signups.clear();
             eventView++;
             closeEventForm();
             eventList.replaceChildren();

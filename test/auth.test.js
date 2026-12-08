@@ -109,10 +109,10 @@ test('admin lockout guards: last admin stays in charge, nobody edits themselves 
     assert.equal(auth.listUsers().find(u => u.login === 'second').role, 'member');
 });
 
-async function makeServer(t) {
-    const { auth } = makeAuth(t);
+async function makeServer(t, { allowInsecureSignup = true } = {}) {
+    const { auth, dataDir, open } = makeAuth(t);
     const galleryStub = { list: () => [], hasAsset: () => false, imagesDir: t.dir ?? os.tmpdir() };
-    const server = require('../index').createApp(galleryStub, auth).listen(0, '127.0.0.1');
+    const server = require('../index').createApp(galleryStub, auth, undefined, { allowInsecureSignup }).listen(0, '127.0.0.1');
     await require('node:events').once(server, 'listening');
     t.after(() => new Promise(resolve => server.close(resolve)));
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -123,7 +123,7 @@ async function makeServer(t) {
         const body = opts.raw !== undefined ? opts.raw : opts.body === undefined ? undefined : JSON.stringify(opts.body);
         const cookie = [...cookies].map(([k, v]) => `${k}=${v}`).join('; ');
         if (cookie) headers.cookie = cookie;
-        const response = await fetch(base + url, { method: opts.method, headers, body });
+        const response = await fetch(base + url, { method: opts.method, headers, body, redirect: 'manual' });
         const setCookie = response.headers.getSetCookie?.() ?? [];
         for (const entry of setCookie) {
             const [pair] = entry.split(';');
@@ -134,7 +134,7 @@ async function makeServer(t) {
         try { json = await response.clone().json(); } catch { /* not JSON */ }
         return { status: response.status, headers: response.headers, json };
     }
-    return { auth, call, cookies };
+    return { auth, call, cookies, dataDir, open };
 }
 
 test('the CLI bootstraps an admin over piped stdin and refuses to create a second one', t => {
@@ -209,4 +209,96 @@ test('HTTP: a member session can reach /api/auth/me but not the admin API', asyn
     assert.equal((await call('/api/auth/me')).json.user.login, 'member');
     assert.deepEqual((await call('/api/admin/users')).json, { error: 'admin_required' });
     assert.equal((await call('/api/admin/users', { method: 'POST', body: { login: 'x', password: pw } })).status, 403);
+});
+
+test('HTTP: a signup creates only a pending request until an admin approves it', async t => {
+    const { auth, call, cookies } = await makeServer(t);
+    auth.createUser({ login: 'reviewer', password: pw, role: 'admin' });
+    const login = (name, password = pw) => call('/api/auth/login', { method: 'POST', body: { login: name, password } });
+    const request = { name: 'New Student', email: ' New.StUdent@LATECH.EDU ', login: 'NewStudent', password: pw, role: 'admin' };
+    const submitted = await call('/api/auth/signup', { method: 'POST', body: request });
+    assert.equal(submitted.status, 202);
+    assert.deepEqual(submitted.json, { status: 'pending' });
+    assert.equal(cookies.size, 0);
+    assert.equal(auth.getUserByLogin('newstudent'), null);
+    assert.equal((await login('newstudent')).status, 401);
+    assert.equal((await call('/api/admin/signups')).status, 401);
+
+    await login('reviewer');
+    const list = await call('/api/admin/signups');
+    assert.equal(list.headers.get('cache-control'), 'no-store');
+    const [pending] = list.json.pending;
+    assert.deepEqual(Object.keys(pending).sort(), ['createdAt', 'email', 'id', 'login', 'name', 'status']);
+    assert.equal(pending.email, 'new.student@latech.edu');
+    assert.equal(pending.name, 'New Student');
+    const decision = body => call(`/api/admin/signups/${pending.id}`, { method: 'PATCH', body });
+    assert.equal((await decision({ decision: 'approve', role: 'admin' })).status, 200);
+    assert.equal((await decision({ decision: 'decline' })).status, 409);
+    const updated = (await call('/api/admin/signups')).json;
+    assert.deepEqual(updated.pending, []);
+    assert.equal(updated.recent[0].reviewedBy, 'reviewer');
+    assert.equal(updated.recent[0].status, 'approved');
+    assert.ok(updated.recent[0].reviewedAt);
+    await call('/api/auth/logout', { method: 'POST' });
+    const approved = await login('newstudent');
+    assert.equal(approved.status, 200);
+    assert.equal(approved.json.user.role, 'member');
+    assert.equal((await call('/api/admin/signups')).status, 403);
+    assert.equal((await decision({ decision: 'approve' })).status, 403);
+});
+
+test('HTTP: signup UI and API require HTTPS unless explicitly enabled for local testing', async t => {
+    const { call } = await makeServer(t, { allowInsecureSignup: false });
+    const page = await call('/signup.html', { headers: { 'x-forwarded-proto': 'https' } });
+    assert.equal(page.status, 302);
+    assert.equal(page.headers.get('location'), 'https://latechphoto.club/signup.html');
+    assert.equal((await call('/api/auth/signup', { method: 'POST', body: {} })).status, 403);
+});
+
+test('HTTP: signup attempts are limited per IP even across different or invalid addresses', async t => {
+    const { call, open } = await makeServer(t);
+    for (let i = 0; i < 20; i++) {
+        const result = await call('/api/auth/signup', { method: 'POST', body: { email: `fake${i}@example.com` } });
+        assert.equal(result.status, 400);
+    }
+    const limited = await call('/api/auth/signup', {
+        method: 'POST', body: { name: 'Stray Student', email: 'stray@latech.edu', login: 'stray', password: pw },
+        headers: { 'x-forwarded-for': '10.0.0.5' },
+    });
+    assert.equal(limited.status, 429);
+    assert.ok(Number(limited.headers.get('retry-after')) > 0);
+    const reopened = open();
+    t.after(() => reopened.close());
+    assert.equal(reopened.signups.takeAttempt('127.0.0.1') > 0, true);
+    assert.equal(reopened.signups.takeAttempt('127.0.0.2'), 0);
+});
+
+test('HTTP: decline creates no account and discards its password hash', async t => {
+    const { auth, call, dataDir } = await makeServer(t);
+    const reviewer = auth.createUser({ login: 'reviewer', password: pw, role: 'admin' });
+    const request = { name: 'A Student', email: 'student@latech.edu', login: 'student', password: pw };
+    const submit = (body, headers) => call('/api/auth/signup', { method: 'POST', body, headers });
+    assert.equal((await submit(request, { 'x-requested-with': 'form' })).status, 403);
+    for (const email of ['student@latech.edu.example.com', 'student+other@latech.edu', 'student@@latech.edu']) {
+        assert.equal((await submit({ ...request, email })).status, 400);
+    }
+    assert.equal((await submit(request)).status, 202);
+    assert.equal((await submit({ ...request, email: ' STUDENT@LATECH.EDU ', name: 'Replacement', login: 'alternate' })).status, 202);
+    const [pending] = auth.signups.list().pending;
+    assert.equal(pending.name, 'A Student');
+    assert.equal(auth.signups.list().pending.length, 1);
+    assert.equal((await submit({ ...request, email: 'other@latech.edu' })).status, 409);
+    const url = `/api/admin/signups/${pending.id}`;
+    const opts = { method: 'PATCH', body: { decision: 'decline' } };
+    assert.equal((await call(url, opts)).status, 401);
+    await call('/api/auth/login', { method: 'POST', body: { login: reviewer.login, password: pw } });
+    assert.equal((await call(url, { ...opts, headers: { 'x-requested-with': 'form' } })).status, 403);
+    assert.equal((await call(url, opts)).json.status, 'declined');
+    assert.equal(auth.getUserByLogin('student'), null);
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(path.join(dataDir, 'auth.sqlite'), { readOnly: true });
+    t.after(() => db.close());
+    assert.equal(db.prepare('SELECT password_hash FROM signup_requests WHERE id = ?').get(pending.id).password_hash, null);
+    assert.equal((await submit(request)).status, 202, 'a declined applicant may reapply');
+    assert.equal(auth.signups.list().pending.length, 1);
 });
