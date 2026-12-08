@@ -4,6 +4,7 @@ const eventRoutes = require('./events-routes');
 const auditRoutes = require('./audit-routes');
 const submissionRoutes = require('./submission-routes');
 const officerRoutes = require('./officers-routes');
+const signupConnection = require('./signup-connection');
 
 const COOKIE = 'lp_session';
 
@@ -89,9 +90,10 @@ module.exports = function authRoutes(auth, { events, audit, officers, allowInsec
     const noStore = (req, res, next) => { res.set('Cache-Control', 'no-store'); next(); };
 
     function limitSignup(req, res, next) {
-        if (!req.secure && !allowInsecureSignup) return res.status(403).json({ error: 'https_required' });
+        const { secure, ip } = signupConnection(req);
+        if (!secure && !allowInsecureSignup) return res.status(403).json({ error: 'https_required' });
         try {
-            const retryMs = auth.signups.takeAttempt(req.ip);
+            const retryMs = auth.signups.takeAttempt(ip);
             if (!retryMs) return next();
             res.set('Retry-After', String(Math.ceil(retryMs / 1000)));
             res.status(429).json({ error: 'too_many_attempts' });

@@ -9,6 +9,7 @@ const authRoutes = require('./auth-routes');
 const { openAudit } = require('./audit-store');
 const { openOfficers } = require('./officers-store');
 const renderOfficers = require('./officers-page');
+const signupConnection = require('./signup-connection');
 
 function createApp(store, auth, events, { auditDir, officers, allowInsecureSignup = false } = {}) {
     const app = express();
@@ -16,7 +17,7 @@ function createApp(store, auth, events, { auditDir, officers, allowInsecureSignu
     if (auth) {
         app.get('/signup.html', (req, res) => {
             res.set('Cache-Control', 'no-store');
-            if (!req.secure && !allowInsecureSignup) return res.redirect('https://latechphoto.club/signup.html');
+            if (!signupConnection(req).secure && !allowInsecureSignup) return res.redirect('https://latechphoto.club/signup.html');
             res.sendFile('signup.html', { root: publicDir });
         });
         app.use(authRoutes(auth, { events, officers, allowInsecureSignup, audit: openAudit({ gallery: store, dir: auditDir }) }));

@@ -109,10 +109,12 @@ test('admin lockout guards: last admin stays in charge, nobody edits themselves 
     assert.equal(auth.listUsers().find(u => u.login === 'second').role, 'member');
 });
 
-async function makeServer(t, { allowInsecureSignup = true } = {}) {
+async function makeServer(t, { allowInsecureSignup = true, trustProxy } = {}) {
     const { auth, dataDir, open } = makeAuth(t);
     const galleryStub = { list: () => [], hasAsset: () => false, imagesDir: t.dir ?? os.tmpdir() };
-    const server = require('../index').createApp(galleryStub, auth, undefined, { allowInsecureSignup }).listen(0, '127.0.0.1');
+    const app = require('../index').createApp(galleryStub, auth, undefined, { allowInsecureSignup });
+    if (trustProxy !== undefined) app.set('trust proxy', trustProxy);
+    const server = app.listen(0, '127.0.0.1');
     await require('node:events').once(server, 'listening');
     t.after(() => new Promise(resolve => server.close(resolve)));
     const base = `http://127.0.0.1:${server.address().port}`;
@@ -253,6 +255,49 @@ test('HTTP: signup UI and API require HTTPS unless explicitly enabled for local 
     assert.equal(page.status, 302);
     assert.equal(page.headers.get('location'), 'https://latechphoto.club/signup.html');
     assert.equal((await call('/api/auth/signup', { method: 'POST', body: {} })).status, 403);
+});
+
+test('HTTP: signup works behind a trusted HTTPS reverse proxy and uses the client IP', async t => {
+    const { call, open } = await makeServer(t, { allowInsecureSignup: false, trustProxy: 1 });
+    const headers = { 'x-forwarded-proto': 'https', 'x-forwarded-for': '192.0.2.42' };
+    assert.equal((await call('/signup.html', { headers })).status, 200);
+    const body = { name: 'Proxy Test', email: 'proxy-test@latech.edu', login: 'proxy-test', password: pw };
+    assert.equal((await call('/api/auth/signup', { method: 'POST', headers, body })).status, 202);
+    const reopened = open();
+    t.after(() => reopened.close());
+    for (let i = 0; i < 19; i++) assert.equal(reopened.signups.takeAttempt(headers['x-forwarded-for']), 0);
+    assert.ok(reopened.signups.takeAttempt(headers['x-forwarded-for']) > 0);
+    assert.equal(reopened.signups.takeAttempt('127.0.0.1'), 0);
+});
+
+test('HTTP: local Cloudflare Tunnel supplies HTTPS and the signup rate-limit address without proxy configuration', async t => {
+    const { call, open } = await makeServer(t, { allowInsecureSignup: false });
+    const headers = { 'x-forwarded-proto': 'https', 'cf-connecting-ip': '192.0.2.47' };
+    assert.equal((await call('/signup.html', { headers })).status, 200);
+    const body = { name: 'Tunnel Test', email: 'tunnel-test@latech.edu', login: 'tunnel-test', password: pw };
+    assert.equal((await call('/api/auth/signup', { method: 'POST', headers, body })).status, 202);
+    const plain = { ...headers, 'x-forwarded-proto': 'http' };
+    assert.equal((await call('/signup.html', { headers: plain })).status, 302);
+    const blocked = await call('/api/auth/signup', { method: 'POST', headers: plain, body });
+    assert.deepEqual(blocked.json, { error: 'https_required' });
+    const reopened = open();
+    t.after(() => reopened.close());
+    for (let i = 0; i < 19; i++) assert.equal(reopened.signups.takeAttempt('192.0.2.47'), 0);
+    assert.ok(reopened.signups.takeAttempt('192.0.2.47') > 0);
+    assert.equal(reopened.signups.takeAttempt('127.0.0.1'), 0);
+});
+
+test('signup connection only accepts tunnel metadata from loopback with a valid client IP', () => {
+    const signupConnection = require('../signup-connection');
+    const request = (peer, client) => ({
+        socket: { remoteAddress: peer }, secure: false, ip: peer,
+        get: header => ({ 'CF-Connecting-IP': client, 'X-Forwarded-Proto': 'https' }[header]),
+    });
+    assert.deepEqual(signupConnection(request('192.0.2.5', '192.0.2.47')), { secure: false, ip: '192.0.2.5' });
+    assert.deepEqual(signupConnection(request('127.0.0.1', 'invalid')), { secure: false, ip: '127.0.0.1' });
+    for (const peer of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+        assert.deepEqual(signupConnection(request(peer, '2001:db8::47')), { secure: true, ip: '2001:db8::47' });
+    }
 });
 
 test('HTTP: signup attempts are limited per IP even across different or invalid addresses', async t => {
